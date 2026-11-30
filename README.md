@@ -229,7 +229,7 @@ If you reference this prototype, please cite:
 
 ```
 Shantharaj, S. (2026). SMT Mastery Dashboard (Version 0.47.7) [Computer software].
-https://github.com/YOUR-USERNAME/YOUR-REPO
+https://suchith95.github.io/smt-dashboard/
 ```
 
 ## License
