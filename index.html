@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<meta name="description" content="SMT Mastery Dashboard: research prototype preview with fictional students.">
+<meta name="description" content="SMT Mastery Dashboard: prototype preview with fictional students.">
 <title>SMT Mastery Dashboard</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -926,6 +926,44 @@ code.smt-mini.bad { color: var(--l1); }
 @media (prefers-reduced-motion: reduce) { .wr-card .wr-add { animation: none !important; opacity: 1; } }
 .wr-card.on .wr-adds { color: var(--note); }
 @media (max-width:640px){ .dialog-nav .nav-head { white-space:nowrap; align-self:center; padding:0 4px 0 8px; font-size:.6rem; } .dialog-nav .nav-head + button { margin-left: 0; } }
+/* v0.47.6 phone: wide tables become stacked rows, so nothing is cut off at the right edge */
+@media (max-width: 640px) {
+  #score-table thead, .rq-table thead, .cs-table thead { display: none; }
+  #score-table, #score-table tbody, .rq-table, .rq-table tbody, .cs-table, .cs-table tbody { display: block; width: 100%; min-width: 0; }
+  #score-table tr, .rq-table tr, .cs-table tr { display: grid; column-gap: 10px; row-gap: 6px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  #score-table td, .rq-table td, .cs-table td { display: block; padding: 0 !important; border: 0 !important; min-width: 0; width: auto !important; }
+  /* Score: name + level on top, full-width 1–4 buttons, then extras */
+  #score-table tr { grid-template-columns: minmax(0, 1fr) auto; }
+  #score-table td.name { position: static; max-width: none; box-shadow: none; background: transparent; }
+  #score-table tr.selected td.name, #score-table tr:focus td.name, #score-table tr:focus-within td.name { background: transparent; }
+  #score-table td:nth-child(2) { justify-self: end; text-align: right; }
+  #score-table td:nth-child(3) { grid-column: 1 / -1; }
+  #score-table .scorebtns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  #score-table .scorebtns .sb { width: 100%; min-height: 42px; }
+
+  #score-table td.sc-x { display: flex; align-items: center; gap: 6px; }
+  #score-table td.sc-x[data-l]::before { content: attr(data-l); font-size: .72rem; color: var(--ink-3); font-weight: 600; }
+  #score-table td.sc-retry:empty { display: none; }
+  #score-table td.sc-ev { justify-self: end; }
+  /* Retries: name + level / standard / class, date, actions */
+  .rq-table tr { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "name name cur" "std std std" "cls date act"; }
+  .rq-name { grid-area: name; } .rq-cur { grid-area: cur; justify-self: end; } .rq-std { grid-area: std; }
+  .rq-cls { grid-area: cls; } .rq-date { grid-area: date; } .rq-date::before { content: "Flagged "; }
+  .rq-act { grid-area: act; justify-self: end; }
+  /* Class standards: name, count, Score / full-width bar */
+  .cs-table tr { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "std n act" "dist dist dist"; }
+  .cs-std { grid-area: std; } .cs-n { grid-area: n; } .cs-dist { grid-area: dist; } .cs-table td:last-child { grid-area: act; }
+  .cs-n::after { content: " Meets+"; color: var(--ink-3); font-size: .72rem; }
+}
+@media (max-width: 640px) { .std-tabs { flex-wrap: wrap; overflow: visible; row-gap: 2px; } .std-tabs .std-upcoming { margin-left: 0; flex-basis: 100%; padding: 4px 2px 6px; } }
+@media (max-width: 640px) {
+  #score-table tr td.sc-ev { grid-column: 2; justify-self: end; }
+  #score-table td.sc-retry { grid-column: 1; justify-self: start; }
+  #score-table tr:hover td, .rq-table tr:hover td, .cs-table tr:hover td { background: transparent !important; }
+  #score-table tr:hover, .rq-table tr:hover, .cs-table tr:hover { background: var(--surface-2); }
+}
+.svgchart .xl-short { display: none; }
+@media (max-width: 640px) { .svgchart .xl-long { display: none; } .svgchart .xl-short { display: inline; } }
 
 </style>
 </head>
@@ -953,10 +991,12 @@ code.smt-mini.bad { color: var(--l1); }
    SMT Mastery Dashboard (version: APP_VERSION below is the only version source)
    Data model, seed cohort, policy engine, encoders (SMT string, CSV, CLR/OB3)
    ========================================================================== */
-const APP_VERSION = "0.47.6";
+const APP_VERSION = "0.47.7";
 /* Exports stamp the version they were made with. While an earlier export is reproduced, GEN_VERSION holds that export's version. */
 let GEN_VERSION = null;
 const verNow = () => GEN_VERSION || APP_VERSION;
+/* True while reproducing an export logged before rule IDs existed (v0.47.7 design build), so its file comes out byte-identical. */
+let REPRO_LEGACY = false;
 const tagNow = () => "v" + verNow().replace(/\./g, "");             // "v0471", used in file names
 /* Storage is per origin: every repo on <user>.github.io shares one localStorage, so keys are app-specific and version-free. */
 const STORE_KEY = "smt_dashboard_store";                         // demo classes workspace
@@ -967,9 +1007,50 @@ const SCHEMA = 5;
    Microsoft Forms links open without pre-filled answers; reviewers paste their copied comments, which already include the
    version and screen. For a Google Form pre-filled link, put the words VERSION and SCREEN where the answers go and the app
    swaps in the real values. Leave url blank to show copy-only feedback. */
+/* DESIGN FEEDBACK ONLY. This form collects anonymous, informal design feedback on the preview. It is not research data.
+   The v0.49 study build must use a different, IRB-approved form at a different URL (study.url below), and the
+   preview never links to it: while PHASE is "design-preview", only FEEDBACK_FORM.url is reachable from the UI. */
 const FEEDBACK_FORM = { url: "https://forms.cloud.microsoft/Pages/ResponsePage.aspx?id=4elDbMNFf0KRVIfu-Jq4TPC4pWRhrBJGtlKxG9OvpLRUMFI0QUdSN0I2TE9YTlRXMVBCRVQxTDJKVC4u" };
+/* Release phase. v0.49 (study build, after IRB approval) sets this to "study" and switches to the study form. */
+const PHASE = "design-preview";
+const STUDY_FORM = { url: "" };   // v0.49 only; unreachable while PHASE === "design-preview"
+const studyFormUrl = () => (PHASE === "study" ? STUDY_FORM.url : "");
+/* Reviewer-facing wording by phase, so v0.49 can restore research wording for consenting participants in one place. */
+const LABELS_BY_PHASE = {
+  "design-preview": {
+    layer: "Technical details", layerShort: "Technical", layerOn: "Technical details on: SMT codes and averaged grades are shown", layerOff: "Technical details off",
+    layerHelp: "adds each level's SMT code and the averaged grade",
+    navHead: "Preview settings", layerPane: "Technical details & review", checksPane: "Design checks", checksCard: "Data checks",
+    usageHelp: "Recorded only in this browser to help test the tool. Never sent, and not included in feedback.",
+    researchExport: "Sample research export (fictional data)", researchCsvBtn: "Download sample research CSV",
+    about: "A prototype grading tool (design preview).",
+    phaseLine: "Phase: design preview (feedback improves the tool; it is not research data).",
+    welcome: "This is an early prototype of a standards-based grading tool. Your feedback helps improve the design.",
+    welcomeAnon: "Feedback is anonymous and informal. It is used only to improve the tool."
+  },
+  study: {
+    layer: "Research layer", layerShort: "Research", layerOn: "Research layer on: SMT codes and averaged grades are shown", layerOff: "Research layer off",
+    layerHelp: "adds each level's SMT code and the averaged grade",
+    navHead: "Study settings", layerPane: "Research & review", checksPane: "Study data", checksCard: "Study integrity",
+    usageHelp: "Recorded locally as you work, for studying entry burden. Nothing is sent anywhere.",
+    researchExport: "Research export (de-identified)", researchCsvBtn: "Download research CSV",
+    about: "A research prototype for the SMT grading study.",
+    phaseLine: "Phase: study.",
+    welcome: "This is an early research prototype of a standards-based grading tool.",
+    welcomeAnon: ""
+  }
+};
+const LABELS = LABELS_BY_PHASE[PHASE];
 const PREVIEW = true;   // v0.47 is the pre-IRB preview: fictional students only, roster and record import turned off
 const CHANGELOG = [
+  { version: "0.47.7", date: "2026-11-26", items: [
+    "Design preview only: feedback questions now ask about the tool's clarity and ease of use, not about a reviewer's school.",
+    "Feedback is anonymous: name fields removed; a phase line (design-preview) is added to every feedback block.",
+    "Questions about school grading policy are held for a separate, later form (v0.49).",
+    "Groundwork for the next builds: a design log (download in Settings > About), a rule ID and formula for every grading rule, and a draft K–12 Profile table in the codebook.",
+    "Settings and the Context panel now say Technical details and Design checks.",
+    "Score column header reads “Score” instead of the assignment name.",
+    "Phones: the Score list, retry lists and the Class standards table stack into rows that fit the screen; the growth chart uses short term labels."] },
   { version: "0.47.6", date: "2026-11-25", items: [
     "Score: each standards tab shows all of its standards in a wrapping grid (no sideways scrolling); All groups them under small headers.",
     "Welcome screen includes the Research layer card, off by default, with a short preview of what it adds.",
@@ -1977,6 +2058,62 @@ const DEFAULT_SETTINGS = {
   /* Fictional NCES-style ID (CT LEA IDs begin with 09). Replace with the real 7-digit NCES district ID for a pilot. */
   district: { idType: "NCES", idValue: "0999999", issuerName: "Demo Connecticut Secondary District (fictional)", term: semesterFor(TODAY) }
 };
+/* Rule IDs and exact formulas. Vendors' versions of "the same" method differ, so the codebook states each computation.
+   Recorded in the codebook download and in every export-log entry. */
+const RULE_DEFS = {
+  latest:   { ruleId: "AGG-LATEST-1",  formula: "value = level of the most recent attempt (by evidence date, then entry order)" },
+  highest:  { ruleId: "AGG-HIGHEST-1", formula: "value = max(level of every attempt)" },
+  recentN:  { ruleId: "AGG-RECENTN-1", formula: "value = mean(levels of the most recent N attempts); N = policy n (default 2)" },
+  decaying: { ruleId: "AGG-DECAY-1",   formula: "v1 = level 1; vi = v(i-1) * (1 - w) + level i * w; value = v(last); w = policy weight (default 0.65)" },
+  confirm:  { ruleId: "AGG-CONFIRM-1", formula: "when on: a value at 3 or above counts as mastered only if at least 2 attempts are at 3 or above" },
+  level:    { ruleId: "LVL-ROUND-1",   formula: "level = clamp(floor(value + 0.5), 1, 4)  (round half up)" },
+  convert:  { ruleId: "CNV-ANCHOR-1",  formula: "percent = anchor[floor(v)] + (anchor[ceil(v)] - anchor[floor(v)]) * (v - floor(v)); default anchors 1→50, 2→72, 3→87, 4→97" },
+  course:   { ruleId: "CRS-MEAN-1",    formula: "course percent = round(mean(standard percents)) over assessed standards in the frameworks counted toward the grade" },
+  passLine: { ruleId: "PASS-LINE-1",   formula: "letter = first row of the letter table at or below the percent; passing = percent >= pass line (default 60, D-)" },
+  passOff:  { ruleId: "PASS-RULE-OFF", formula: "no extra pass rule" },
+  noLevel1: { ruleId: "PASS-RULE-NOL1-1", formula: "if any counted standard is at level 1, course percent = min(course percent, pass line - 1)" },
+  pctMeets: { ruleId: "PASS-RULE-PCTM-1", formula: "if (standards at 3+ / counted standards) * 100 < required percent, course percent = min(course percent, pass line - 1)" }
+};
+/* The rule IDs in force under a policy, in a fixed order: aggregation, confirmation, rounding, conversion, course, pass line, pass rule. */
+function ruleIdsFor(p = currentPolicy()) {
+  const pr = (p.passRule && p.passRule.mode) || "off";
+  return [RULE_DEFS[p.rule]?.ruleId || "AGG-?", p.confirm ? RULE_DEFS.confirm.ruleId : null, RULE_DEFS.level.ruleId, RULE_DEFS.convert.ruleId,
+    RULE_DEFS.course.ruleId, RULE_DEFS.passLine.ruleId, (RULE_DEFS[pr === "off" ? "passOff" : pr] || RULE_DEFS.passOff).ruleId].filter(Boolean);
+}
+/* Draft K-12 Profile of the 33-character code: documents what each part means. The code itself is unchanged. */
+const K12_PROFILE = [
+  ["domain", "1-3", "Content area or course domain the standard belongs to", "3-character code (codebook Domain table)", "CASE (CFItem type / grouping); Ed-Fi AcademicSubject"],
+  ["competency_id", "4-7", "Standard within the domain; slot for a CASE GUID or Ed-Fi LearningStandard ID in the full record", "4 digits, zero-padded", "CASE CFItem identifier; Ed-Fi LearningStandardId"],
+  ["type", "8-10", "Kind of evidence the standard calls for", "3-character code (codebook Type table)", "Local; OB3 Achievement.achievementType (closest)"],
+  ["aggregation_rule", "11-12", "How attempts combine into a current level (replaces 'decay')", "2 digits mapped to rule IDs (AGG-*)", "Local; documented by rule ID"],
+  ["evidence_window", "(record only)", "Date range of evidence that may count toward the level", "start and end dates (ISO 8601)", "Ed-Fi GradingPeriod; OB3 validFrom/validUntil"],
+  ["proficiency_scale", "13-14", "Scale ID and value of the current level", "scale ID + even code 02-08 (00 = no evidence)", "CASE CFRubric; OB3 ResultDescription"],
+  ["validation_date", "16-23", "Date of the evidence that set the current level", "YYYYMMDD", "OB3 Result / Evidence date; Ed-Fi StudentLearningStandardGrade date"],
+  ["assessment_method", "24", "How the evidence was gathered", "P (performance/demo), A (work sample), E (exam)", "Ed-Fi AssessmentMethod (closest); OB3 Evidence.genre"],
+  ["validating_org", "25-33", "Organization that validated the level; typed in the record, hashed to 9 characters for display", "NCES school ID, NCES LEA ID, state code, or UEI", "Ed-Fi EducationOrganizationId; OB3 Profile (issuer)"]
+];
+/* Design log: what changed, why, and what prompted it. Written when each change is made (not reconstructed later).
+   Downloaded from Settings > About; never included in the feedback copy block. */
+const DESIGN_LOG = [
+  { version: "0.47", date: "2026-11-20", change: "Pre-IRB preview build: fictional students only; roster and record import off; Microsoft Form feedback with copied comments.", reason: "Collect design feedback before any study work; no real student data in the preview.", evidence: "spec SMT_v0.47_build_spec", aiAssisted: true },
+  { version: "0.47", date: "2026-11-20", change: "Feedback questions and comments combined into one Send feedback flow with a single paste-in form field.", reason: "Reviewers lost comments between the Comment tool and the form.", evidence: "researcher decision", aiAssisted: true },
+  { version: "0.47.1", date: "2026-11-21", change: "Comment pick mode, Guide dock with five tasks, quick and optional question steps.", reason: "Make it obvious where to leave feedback and what to try.", evidence: "spec SMT_v0.47.1_build_spec", aiAssisted: true },
+  { version: "0.47.2", date: "2026-11-22", change: "'Fictional data' renamed 'Simulated Data'; term switch within two clicks; shorter student header; last three assignments in the conventional summary; Gradebook tabs.", reason: "Labels and navigation were slower than needed.", evidence: "preview comment: reviewer walkthrough", aiAssisted: true },
+  { version: "0.47.3", date: "2026-11-23", change: "Distribution bars fill the row; student list keeps scroll; frozen name column on phones; selecting a student scrolls to details; chart text scales.", reason: "Layout defects seen on phone and desktop.", evidence: "preview comment: screenshots", aiAssisted: true },
+  { version: "0.47.4", date: "2026-11-24", change: "Phone bottom bar no longer covers content; long names truncate instead of overlapping support tags.", reason: "Content hidden behind the bar; names overlapped 504/ML tags.", evidence: "preview comment: phone screenshots", aiAssisted: true },
+  { version: "0.47.5", date: "2026-11-25", change: "Context panel replaces Explain markers; research layer adds visible SMT codes and an Averaged column; one import file per standard; domain growth over time.", reason: "Explain markers cluttered screens; research layer had little visible effect; PowerSchool notes were confusing.", evidence: "preview comment: review round", aiAssisted: true },
+  { version: "0.47.6", date: "2026-11-25", change: "Standards shown in a wrapping grid; research layer card on the welcome screen (off by default); 'Term' replaces 'Period' for quarters and semesters; grouped Settings menu.", reason: "Sideways scrolling was annoying; 'Period' was ambiguous with class periods.", evidence: "preview comment: review round", aiAssisted: true },
+  { version: "0.47.7", date: "2026-11-25", change: "Phones: Score, retry and Class standards tables stack into rows; growth chart uses short labels.", reason: "Buttons and labels were cut off at the right edge on phones.", evidence: "preview comment: phone screenshots", aiAssisted: true },
+  { version: "0.47.7", date: "2026-11-26", change: "Preview reframed as design input only: anonymous feedback, design questions replace school-policy questions (held for v0.49), technical wording replaces research wording, phase stamp on every copy block.", reason: "Dissertation plan v2: preview reviewers are excluded from the study; study questions need the IRB-approved form.", evidence: "researcher decision; brief SMT_v0.47.7_design_input_brief", aiAssisted: true },
+  { version: "0.47.7", date: "2026-11-26", change: "Rule IDs and formulas for every aggregation, conversion, pass and course-grade rule; K-12 Profile v1 (draft) table in the codebook; design log download.", reason: "The codebook must state exactly how each number is computed; groundwork for the v0.48 codebook build.", evidence: "brief SMT_v0.47.7_design_input_brief §8", aiAssisted: true },
+  { version: "0.47.7", date: "2026-11-26", change: "Score column header reads 'Score' instead of the assignment name.", reason: "The assignment name made the header long and repeated the picker above it.", evidence: "preview comment: score column header", aiAssisted: true }
+];
+function designLogMd() {
+  return ["# SMT Mastery Dashboard: design log", "", `Generated by v${APP_VERSION} (${PHASE}). Each entry was written when the change was made. AI assistance in the build is disclosed per entry.`, "",
+    "| Version | Date | Change | Reason | Evidence | AI-assisted |", "|---|---|---|---|---|---|",
+    ...DESIGN_LOG.map((e) => `| ${e.version} | ${e.date} | ${e.change.replace(/\|/g, "/")} | ${e.reason.replace(/\|/g, "/")} | ${e.evidence.replace(/\|/g, "/")} | ${e.aiAssisted ? "yes" : "no"} |`), ""].join("\n");
+}
+function designLogCsv() { return csv([["version", "date", "change", "reason", "evidence", "ai_assisted"], ...DESIGN_LOG.map((e) => [e.version, e.date, e.change, e.reason, e.evidence, e.aiAssisted ? "yes" : "no"])]); }
 const RULES = {
   latest: { name: "Most recent evidence", short: "Most recent" },
   highest: { name: "Highest level shown", short: "Highest" },
@@ -2410,7 +2547,7 @@ function researchCsv(sectionId) {
   const pc = currentPolicy(), bt = pc.baseline, pv = policyVersionNow();
   const withSup = !!state.settings.research.includeSupports;
   const rows = [["pseudonym", "section", "framework", "standard", "attempt_index", "level", "method", "evidence_date", "assessment_id", "is_reassessment", "source",
-    "policy_value_after", "baseline_running_pct", "baseline_type", "work_habits_current", ...(withSup ? ["support_iep", "support_504", "support_ml_status"] : []), "smt_valid", "app_version", "policy_version"]];
+    "policy_value_after", "baseline_running_pct", "baseline_type", "work_habits_current", ...(withSup ? ["support_iep", "support_504", "support_ml_status"] : []), "smt_valid", "app_version", "policy_version", ...(REPRO_LEGACY ? [] : ["rule_ids"])]];
   roster(sectionId).forEach((st) => {
     const sf = withSup ? supportFlags(st.id) : null;
     COMPETENCIES.forEach((c) => {
@@ -2422,7 +2559,7 @@ function researchCsv(sectionId) {
         const base = bt === "imported" ? importedPct(st.id) : baselineStd(upTo, p, bt);
         rows.push([pseudonym(st.id), st.sectionId, c.framework, c.standard, i + 1, e.level, e.method, e.date, e.aid || "", a && a.reassess ? 1 : 0, e.source || "dashboard",
           fmt1(evaluate(upTo, p).value), base == null ? "" : Math.round(base), bt, currentHabit(st.id) || "", ...(withSup ? [sf.iep, sf.p504, sf.ml] : []),
-          smtValid(smtString(c, e)) ? 1 : 0, verNow(), pv]);
+          smtValid(smtString(c, e)) ? 1 : 0, verNow(), pv, ...(REPRO_LEGACY ? [] : [ruleIdsFor(p).join(" ")])]);
       });
     });
   });
@@ -2442,7 +2579,7 @@ function subgroupSummary(sectionId) {
   });
 }
 
-/* ---------- SMT codebook (dissertation appendix) ---------- */
+/* ---------- SMT codebook ---------- */
 function codebookRows() {
   const { seen } = smtAudit();
   const doms = new Map(), types = new Map(), decays = new Map();
@@ -2467,7 +2604,16 @@ function codebookRows() {
   rows.push(["District", "25-33", districtField(), `${ID_TYPES[d.idType].name}: ${ID_TYPES[d.idType].help}`, "yes"]);
   return rows;
 }
-function codebookCsv() { return csv([...codebookRows(), [], ["app_version", verNow(), "", "generated", genStamp().slice(0, 10)]]); }
+function ruleRows() {
+  const p = currentPolicy();
+  const used = new Set(ruleIdsFor(p));
+  return Object.entries(RULE_DEFS).map(([k, r]) => [r.ruleId, k, r.formula, used.has(r.ruleId) ? "in force" : "available"]);
+}
+function codebookCsv() {
+  const extra = REPRO_LEGACY ? [] : [[], ["rule_id", "rule", "formula", "status"], ...ruleRows(),
+    [], ["k12_profile_v1_draft_field", "uranis_positions", "k12_meaning", "value_set", "source_standard", "expert_rating"], ...K12_PROFILE.map((r) => [...r, ""])];
+  return csv([...codebookRows(), ...extra, [], ["app_version", verNow(), "", "generated", genStamp().slice(0, 10)]]);
+}
 function codebookMd() {
   const rows = codebookRows().slice(1);
   const d = state.settings.district;
@@ -2489,6 +2635,11 @@ function codebookMd() {
     "", "## District identifier",
     `Type: **${ID_TYPES[d.idType].name}**. ${ID_TYPES[d.idType].help} Encoded value: \`${districtField()}\`.`,
     "", "## Validation", "Every exported code is checked: length 33, hyphen at position 15, a real calendar date in YYYYMMDD, and method P, A, or E. Codes that fail are flagged in Reviewer view and left out of exports.",
+    ...(REPRO_LEGACY ? [] : ["", "## Grading rules (rule IDs and formulas)", "Every export-log entry records the rule IDs in force.", "",
+      "| Rule ID | Rule | Formula | Status |", "|---|---|---|---|", ...ruleRows().map((r) => `| \`${r[0]}\` | ${r[1]} | ${r[2]} | ${r[3]} |`),
+      "", "## K–12 Profile v1 (draft)", "What each part of the 33-character code means in K–12 use. The code and its validator are unchanged; this table only documents the parts. The expert rating column is left blank for reviewers.", "",
+      "| Field | Uranis positions | K–12 meaning | Value set | Source standard | Expert rating |", "|---|---|---|---|---|---|",
+      ...K12_PROFILE.map((r) => `| ${r[0]} | ${r[1]} | ${r[2]} | ${r[3]} | ${r[4]} |  |`)]),
     ""
   ].join("\n");
 }
@@ -2826,7 +2977,7 @@ function retrySummaryCard() {
   return `<section class="card flush" id="retry-summary">
     <div class="card-head spread"><div data-tip="retry-summary"><h3>Retries to handle first</h3><p class="small muted">${all.length ? `Level 1 first, then the longest waiting. Scoring 3 or higher clears a flag.` : "No retries waiting."}</p></div>
       ${all.length ? `<button class="btn" data-act="rq-open">Open retry queue (${all.length})</button>` : ""}</div>
-    ${top.length ? `<div class="table-wrap"><table><thead><tr><th>Student</th><th>Class</th><th>Standard</th><th>Current</th><th>Flagged</th><th></th></tr></thead><tbody>${top.map((x) => retryRow(x, "")).join("")}</tbody></table></div>` : ""}
+    ${top.length ? `<div class="table-wrap"><table class="rq-table"><thead><tr><th>Student</th><th>Class</th><th>Standard</th><th>Current</th><th>Flagged</th><th></th></tr></thead><tbody>${top.map((x) => retryRow(x, "")).join("")}</tbody></table></div>` : ""}
   </section>`;
 }
 function rqChips() {
@@ -2889,12 +3040,12 @@ function retryFiltered() {
 }
 function retryRow(x, hide) {
   return `<tr${tip("retry", x.k)}>
-    ${hide === "student" ? "" : `<td class="name"><button class="linklike" data-act="student" data-sid="${x.st.id}">${esc(nameOf(x.st))}</button></td>`}
-    ${hide === "class" || hide === "standard" ? "" : `<td class="small nowrap" title="${esc(SEC[x.st.sectionId].period)} · ${esc(SEC[x.st.sectionId].name)}">${esc(SEC[x.st.sectionId].period.replace("Period ", "P"))}</td>`}
-    ${hide === "standard" ? "" : `<td><span class="small"><b>${esc(x.c.standard)}</b> <span class="muted">${esc(x.c.title)}</span></span></td>`}
-    <td>${chip(x.ev)}</td>
-    <td class="small muted">${fmtDate(x.f.date)}</td>
-    <td style="text-align:right;white-space:nowrap"><button class="btn sm" data-act="drawer" data-sid="${x.st.id}" data-cid="${x.c.id}">Record retry</button>
+    ${hide === "student" ? "" : `<td class="name rq-name"><button class="linklike" data-act="student" data-sid="${x.st.id}">${esc(nameOf(x.st))}</button></td>`}
+    ${hide === "class" || hide === "standard" ? "" : `<td class="small nowrap rq-cls" title="${esc(SEC[x.st.sectionId].period)} · ${esc(SEC[x.st.sectionId].name)}">${esc(SEC[x.st.sectionId].period.replace("Period ", "P"))}</td>`}
+    ${hide === "standard" ? "" : `<td class="rq-std"><span class="small"><b>${esc(x.c.standard)}</b> <span class="muted">${esc(x.c.title)}</span></span></td>`}
+    <td class="rq-cur">${chip(x.ev)}</td>
+    <td class="small muted rq-date">${fmtDate(x.f.date)}</td>
+    <td class="rq-act" style="text-align:right;white-space:nowrap"><button class="btn sm" data-act="drawer" data-sid="${x.st.id}" data-cid="${x.c.id}">Record retry</button>
       <button class="btn sm ghost" data-act="flag" data-sid="${x.st.id}" data-cid="${x.c.id}" title="Remove this flag">Clear</button></td>
   </tr>`;
 }
@@ -2902,7 +3053,7 @@ function retryBody() {
   const items = retryFiltered(), g = ui.rq.group;
   if (!items.length) return `<div class="empty">${retryItems().length ? "No retries match these filters." : "No retries waiting."}</div>`;
   const head = (hide) => `<thead><tr>${hide === "student" ? "" : "<th>Student</th>"}${hide === "class" || hide === "standard" ? "" : "<th>Class</th>"}${hide === "standard" ? "" : "<th>Standard</th>"}<th>Current</th><th>Flagged</th><th></th></tr></thead>`;
-  if (g === "none") return `<div class="table-wrap"><table>${head("")}<tbody>${items.map((x) => retryRow(x, "")).join("")}</tbody></table></div>`;
+  if (g === "none") return `<div class="table-wrap"><table class="rq-table">${head("")}<tbody>${items.map((x) => retryRow(x, "")).join("")}</tbody></table></div>`;
   const keyOf = { standard: (x) => `${x.st.sectionId}|${x.c.id}`, class: (x) => x.st.sectionId, student: (x) => x.st.id }[g];
   const groups = new Map();
   items.forEach((x) => { const k = keyOf(x); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
@@ -2913,7 +3064,7 @@ function retryBody() {
     const action = g === "standard" ? `<button class="btn sm" data-act="go" data-tab="score" data-sec="${x0.st.sectionId}" data-cid="${x0.c.id}">Score this standard</button>`
       : g === "student" ? `<button class="btn sm" data-act="student" data-sid="${x0.st.id}">Open record</button>` : `<button class="btn sm" data-act="go" data-tab="class" data-sec="${x0.st.sectionId}">See groups</button>`;
     return `<div class="rq-group"${g === "standard" ? tip("rq-group", k) : ""}><div class="rq-ghead spread"><div class="small">${title} <span class="pill flag">${xs.length}</span></div>${action}</div>
-      <div class="table-wrap"><table>${head(g)}<tbody>${xs.map((x) => retryRow(x, g)).join("")}</tbody></table></div></div>`;
+      <div class="table-wrap"><table class="rq-table">${head(g)}<tbody>${xs.map((x) => retryRow(x, g)).join("")}</tbody></table></div></div>`;
   }).join("");
 }
 function retryQueueCard() {
@@ -2973,7 +3124,7 @@ function viewScore() {
     <div class="std-grid2" role="group" aria-label="${esc(ui.stdCat === "all" ? "All standards" : (FRAMEWORKS.find((f) => f.id === ui.stdCat) || {}).name || "Standards")}">${grid}</div>`;
   const aOpts = list.map((x) => `<option value="${x.id}" ${a && x.id === a.id ? "selected" : ""}>${fmtDate(x.date)} · ${esc(x.title)}${x.date > TODAY ? " (upcoming)" : ""}</option>`).join("");
   const scored = a ? ros.filter((st) => entryForAssessment(st.id, comp.id, a.id)).length : 0;
-  const head = `<tr><th>Student</th><th data-tip="th-current">Current</th><th data-tip="th-score">${a ? "Score: " + esc(a.title) : "Score"}</th>
+  const head = `<tr><th>Student</th><th data-tip="th-current">Current</th><th data-tip="th-score">Score</th>
     ${cols.attempts ? '<th data-tip="th-attempts">Attempts</th>' : ""}${cols.habits ? '<th data-tip="th-habits">Work habits</th>' : ""}${cols.retry ? '<th data-tip="th-retry">Retry</th>' : ""}
     ${cols.course ? '<th data-tip="th-course">Course grade</th>' : ""}${cols.last ? '<th data-tip="th-last">Last evidence</th>' : ""}${cols.evidence ? "<th></th>" : ""}</tr>`;
   return `<div class="page-head"><div><div class="kicker">${esc(sec.period)} · ${esc(sec.name)}</div><h2 data-tip="page-score">Score a standard</h2></div>
@@ -3022,13 +3173,13 @@ function scoreRow(st, comp, a) {
     <td class="name"><div class="nm-cell"><button class="linklike nm-btn" data-act="drawer" data-sid="${st.id}" data-cid="${comp.id}" title="${nm}" aria-label="${nm}"${tip("student", st.id)}>${nameHtml(st)}</button>${supPill(st.id)}${trace}</div></td>
     <td><span${tip("level", st.id, comp.id)}>${chip(ev)}</span>${smtLine(att, comp)}</td>
     <td><div class="scorebtns" role="group" aria-label="Score for ${nm}">${btns}</div></td>
-    ${cols.attempts ? `<td class="num small">${att.length}</td>` : ""}
-    ${cols.habits ? `<td><select data-act="habit" data-sid="${st.id}" aria-label="Work habits for ${nm}" class="small">
+    ${cols.attempts ? `<td class="num small sc-x" data-l="Attempts">${att.length}</td>` : ""}
+    ${cols.habits ? `<td class="sc-x" data-l="Habits"><select data-act="habit" data-sid="${st.id}" aria-label="Work habits for ${nm}" class="small">
         <option value="" ${habit ? "" : "selected"}>–</option>${HABITS.map((h) => `<option ${habit === h.id ? "selected" : ""} title="${esc(h.desc)}">${h.id}</option>`).join("")}</select></td>` : ""}
-    ${cols.retry ? `<td>${ev.value != null && ev.level < 3 ? `<button class="btn sm ${flag ? "" : "ghost"}" data-act="flag" data-sid="${st.id}" data-cid="${comp.id}" aria-pressed="${!!flag}">${flag ? '<span class="pill flag">Flagged</span>' : "+ Retry"}</button>` : flag ? '<span class="pill flag">Flagged</span>' : ""}</td>` : ""}
-    ${cols.course ? `<td class="num small"><b>${m.policyLetter}</b> ${m.policyPct ?? "–"}%${showLegacy && m.delta ? ` <span class="faint" title="${esc(baselineVs())}">(${esc(baselineShort())} ${m.legacyPct})</span>` : ""}${warnChip(m, true)}</td>` : ""}
-    ${cols.last ? `<td class="small muted">${last ? fmtDate(last.date) : "–"}</td>` : ""}
-    ${cols.evidence ? `<td style="text-align:right"><button class="btn sm ghost" data-act="drawer" data-sid="${st.id}" data-cid="${comp.id}" data-tip="evidence-btn">Evidence${att.filter((x) => x.artifactUrl).length ? ` (${att.filter((x) => x.artifactUrl).length})` : ""}</button></td>` : ""}
+    ${cols.retry ? `<td class="sc-x sc-retry">${ev.value != null && ev.level < 3 ? `<button class="btn sm ${flag ? "" : "ghost"}" data-act="flag" data-sid="${st.id}" data-cid="${comp.id}" aria-pressed="${!!flag}">${flag ? '<span class="pill flag">Flagged</span>' : "+ Retry"}</button>` : flag ? '<span class="pill flag">Flagged</span>' : ""}</td>` : ""}
+    ${cols.course ? `<td class="num small sc-x" data-l="Course"><b>${m.policyLetter}</b> ${m.policyPct ?? "–"}%${showLegacy && m.delta ? ` <span class="faint" title="${esc(baselineVs())}">(${esc(baselineShort())} ${m.legacyPct})</span>` : ""}${warnChip(m, true)}</td>` : ""}
+    ${cols.last ? `<td class="small muted sc-x" data-l="Last">${last ? fmtDate(last.date) : "–"}</td>` : ""}
+    ${cols.evidence ? `<td class="sc-x sc-ev" style="text-align:right"><button class="btn sm ghost" data-act="drawer" data-sid="${st.id}" data-cid="${comp.id}" data-tip="evidence-btn">Evidence${att.filter((x) => x.artifactUrl).length ? ` (${att.filter((x) => x.artifactUrl).length})` : ""}</button></td>` : ""}
   </tr>`;
 }
 
@@ -3045,8 +3196,8 @@ function viewClass() {
   list.forEach((st) => comps.forEach((c) => { const ev = metrics(st).per[c.id].ev; if (ev.value == null) missing++; else { assessed++; if (ev.mastered) mastered++; } }));
   const stdRows = comps.map((c) => {
     const g = byComp[c.id];
-    return `<tr${tip("std-row", c.id)}><td><b>${esc(c.standard)}</b> <span class="muted small">${esc(c.title)}</span></td><td style="width:38%">${distBar(g.dist)}</td>
-      <td class="num small">${g.dist[3] + g.dist[4]}/${list.length - g.dist[0]}</td>
+    return `<tr${tip("std-row", c.id)}><td class="cs-std"><b>${esc(c.standard)}</b> <span class="muted small">${esc(c.title)}</span></td><td class="cs-dist" style="width:38%">${distBar(g.dist)}</td>
+      <td class="num small cs-n">${g.dist[3] + g.dist[4]}/${list.length - g.dist[0]}</td>
       <td style="text-align:right"><button class="btn sm" data-act="go" data-tab="score" data-cid="${c.id}">Score</button></td></tr>`;
   }).join("");
   const names = (arr, cid) => `<div class="names">${arr.map((st) => `<button data-act="drawer" data-sid="${st.id}" data-cid="${cid}">${esc(nameOf(st))}</button>`).join("")}</div>`;
@@ -3084,7 +3235,7 @@ function viewClass() {
     ${subNav}
     ${csub === "overview" ? statsHtml : ""}
     ${csub !== "overview" ? "" : `<section class="card flush"><div class="card-head spread"><div data-tip="where"><h3>Where the class stands</h3><p class="small muted">${comps.length} standards taught so far${ui.fw === "all" ? "" : " in " + esc(fwShort(ui.fw))}.</p></div><div class="row">${LEGEND}<button class="btn sm" data-act="add-standard" data-tip="add-standard">${ICON.plus} Add standard</button></div></div>
-      <div class="table-wrap"><table><thead><tr><th>Standard</th><th>Distribution</th><th>Meets+</th><th></th></tr></thead><tbody>${stdRows}</tbody></table></div>
+      <div class="table-wrap"><table class="cs-table"><thead><tr><th>Standard</th><th>Distribution</th><th>Meets+</th><th></th></tr></thead><tbody>${stdRows}</tbody></table></div>
       ${notTaughtList(sec, allActive)}</section>
     ${intensive.length ? `<section class="card stack"><div data-tip="mtss"><h3>Students to bring to MTSS review</h3>
       <p class="small muted">Persistent need across all standards taught: “not yet” on ${state.settings.groups.tier3Min}+ standards, or ${state.settings.groups.persistentAttempts}+ attempts still at 1 on one standard. This is a prompt for team review, not a tier placement.</p></div>
@@ -3518,7 +3669,7 @@ function newAssessmentDialog(ed) {
 function settingsDialog() {
   const s = state.settings, p = s.policy;
   const pane = ui.settingsPane;
-  const panes = [["research", "Research & review"], ["study", "Study data"], ["appearance", "Appearance"], ["views", "Views & columns"], ["grading", "Grading rule"], ["groups", "Groups"], ["privacy", "Privacy & IDs"], ["data", "Data"], ["about", "About"]];
+  const panes = [["research", LABELS.layerPane], ["study", LABELS.checksPane], ["appearance", "Appearance"], ["views", "Views & columns"], ["grading", "Grading rule"], ["groups", "Groups"], ["privacy", "Privacy & IDs"], ["data", "Data"], ["about", "About"]];
   const seg = (path, val, opts) => `<div class="seg">${opts.map(([v, l]) => `<button type="button" data-act="set" data-path="${path}" data-v="${v}" aria-pressed="${String(val) === String(v)}">${l}</button>`).join("")}</div>`;
   const toggle = (path, val, label, help) => `<div class="set-row"><div><div class="lbl">${label}</div>${help ? `<div class="help">${help}</div>` : ""}</div><input type="checkbox" data-setting="${path}" ${val ? "checked" : ""} aria-label="${esc(label)}"></div>`;
   let body = "";
@@ -3544,21 +3695,21 @@ function settingsDialog() {
       ${toggle("policy.showLegacyToTeacher", p.showLegacyToTeacher, "Show the averaging comparison in Teacher view")}</div>
     <div class="set-group"><h4>Student names</h4>${seg("privacy.nameFormat", s.privacy.nameFormat, [["full", "First Last"], ["lastFirst", "Last, First"], ["firstInitial", "First L."]])}</div>`;
   else if (pane === "research") body = `
-    <div class="set-group"><h4>Research layer</h4>${seg("mode", s.mode, [["teacher", "Off"], ["research", "On"]])}
-      <p class="help small muted">The research layer adds, without blocking anything: each current level's 33-character SMT code (Score and Students), an “Averaged” column beside every grade in the Scoresheet, the averaging comparison everywhere, every correction in a student's history, pseudonyms (if turned on below), hidden support details, and research columns. Also a switch in the Context panel.</p></div>
+    <div class="set-group"><h4>${esc(LABELS.layer)}</h4>${seg("mode", s.mode, [["teacher", "Off"], ["research", "On"]])}
+      <p class="help small muted">${esc(LABELS.layer)} adds, without blocking anything: each current level's 33-character SMT code (Score and Students), an “Averaged” column beside every grade in the Scoresheet, the averaging comparison everywhere, every correction in a student's history, pseudonyms (if turned on below), hidden support details, and research columns. Also a switch in the Context panel.</p></div>
     <div class="set-group"><h4>Review tools</h4><p class="help small muted"><b>Comment</b> (C): point at any part of the page and leave a note. <b>Context</b> (E): a panel that explains the current screen; select an explanation to see the part of the page it refers to.</p></div>
     <div class="set-group"><h4>Sample teacher</h4>${seg("__profile", PROFILE_ID, Object.entries(PROFILE_CACHE_LABELS).map(([k, v]) => [k, v]))}<p class="help small muted">${esc(PROFILE.blurb)}</p></div>
-    <div class="set-group"><h4>With research details on</h4>
+    <div class="set-group"><h4>With ${esc(LABELS.layer.toLowerCase())} on</h4>
 
-      ${toggle("research.pseudonymsEverywhere", s.research.pseudonymsEverywhere, "Show pseudonyms instead of names", "For screen recordings, defense presentations, and observers.")}</div>
-    <div class="set-group"><h4>Research file</h4>
+      ${toggle("research.pseudonymsEverywhere", s.research.pseudonymsEverywhere, "Show pseudonyms instead of names", "For screen recordings, presentations, and observers.")}</div>
+    <div class="set-group"><h4>${PHASE === "design-preview" ? "Sample research file (fictional data)" : "Research file"}</h4>
       ${toggle("research.includeSupports", s.research.includeSupports, "Include support flags (de-identified)", "Adds support_iep, support_504, and support_ml_status columns to the research CSV for equity analysis. Subgroup summaries with fewer than 10 students show “<10”. Off by default.")}</div>`;
   else if (pane === "study") {
     const tel = telemetrySummary(), sa = smtAudit();
     body = `
-    <div class="set-group"><h4>Study integrity</h4><p class="help small muted">${sa.n - sa.bad.length} of ${sa.n} SMT codes valid · ${state.exportLog.length} export${state.exportLog.length === 1 ? "" : "s"} logged · grading policy v${policyVersionNow()}. The export log, code check, and codebook are below.</p></div>
-    <div class="set-group"><h4>Session telemetry (this browser)</h4>
-      <p class="help small muted">Recorded locally as you work, for studying entry burden. Nothing is sent anywhere.</p>
+    <div class="set-group"><h4>${esc(LABELS.checksCard)}</h4><p class="help small muted">${sa.n - sa.bad.length} of ${sa.n} SMT codes valid · ${state.exportLog.length} export${state.exportLog.length === 1 ? "" : "s"} logged · grading policy v${policyVersionNow()}. The export log, code check, and codebook are below.</p></div>
+    <div class="set-group"><h4>Usage log (this browser)</h4>
+      <p class="help small muted">${esc(LABELS.usageHelp)}</p>
       <div class="stats">
         <div class="stat"><span class="v">${tel.scores}</span><span class="k">scores entered</span></div>
         <div class="stat"><span class="v">${tel.corrections}</span><span class="k">corrections</span></div>
@@ -3566,10 +3717,10 @@ function settingsDialog() {
         <div class="stat"><span class="v">${tel.median == null ? "–" : tel.median.toFixed(1) + " s"}</span><span class="k">median time between scores</span></div>
         <div class="stat"><span class="v">${tel.kbd == null ? "–" : Math.round(tel.kbd * 100) + "%"}</span><span class="k">scored by keyboard</span></div>
         <div class="stat"><span class="v">${tel.exports}</span><span class="k">files exported</span></div></div>
-      <div class="row"><button class="btn sm" type="button" data-act="copy-telemetry">${ICON.copy} Copy log</button><button class="btn sm ghost" type="button" data-act="clear-telemetry">Clear log</button></div></div>
-    <div class="set-group"><h4>Research export (de-identified)</h4>
+      <div class="row">${PHASE === "design-preview" ? "" : `<button class="btn sm" type="button" data-act="copy-telemetry">${ICON.copy} Copy log</button>`}<button class="btn sm ghost" type="button" data-act="clear-telemetry">Clear log</button></div></div>
+    <div class="set-group"><h4>${esc(LABELS.researchExport)}</h4>
       <p class="help small muted">One row per attempt for every class this semester. Names and student numbers are replaced with salted SHA-256 pseudonyms; the salt stays in this browser.</p>
-      <div class="row"><button class="btn sm" type="button" data-act="dl-research">${ICON.download} Download research CSV</button></div></div>
+      <div class="row"><button class="btn sm" type="button" data-act="dl-research">${ICON.download} ${esc(LABELS.researchCsvBtn)}</button></div></div>
     <div class="set-group integrity">${exportLogCard()}</div>
     <div class="set-group"><h4>SMT code check and codebook</h4><p class="help small muted">Codes are 33 characters: Domain 1–3 · Comp 4–7 · Type 8–10 · Decay 11–12 · Proficiency 13–14 · hyphen 15 · Date 16–23 · Method 24 · District 25–33.</p>${smtCheckHtml()}</div>
     ${state.settings.research.includeSupports ? `<div class="set-group integrity">${subgroupCard()}</div>` : ""}
@@ -3628,9 +3779,12 @@ function settingsDialog() {
       <div class="row"><span class="small">Credential salt</span><code>${esc(s.privacy.credentialSalt)}</code></div></div>`;
   } else if (pane === "about") body = `
     <div class="set-group"><h4>SMT Mastery Dashboard v${APP_VERSION}</h4>
-      <p class="help small muted">A research prototype for the SMT grading study. ${PREVIEW ? "This preview uses fictional students only. Nothing you enter leaves this browser unless you copy or download it, and the app uses no analytics." : ""}</p></div>
+      <p class="help small muted">${esc(LABELS.about)} ${PREVIEW ? "This preview uses fictional students only. Nothing you enter leaves this browser unless you copy or download it, and the app uses no analytics." : ""}</p>
+      <p class="help small"><b>${esc(LABELS.phaseLine)}</b></p>
+      <div class="row"><button class="btn sm" type="button" data-act="dl-designlog" data-v="md">${ICON.download} Download design log (.md)</button><button class="btn sm" type="button" data-act="dl-designlog" data-v="csv">${ICON.download} Design log (.csv)</button></div></div>
     <div class="set-group"><h4>Changelog</h4>
-      ${CHANGELOG.map((c) => `<div class="changelog"><div class="small"><b>v${esc(c.version)}</b> · ${esc(fmtDate(c.date, { month: "short", day: "numeric", year: "numeric" }))}</div><ul>${c.items.map((x) => `<li class="small">${esc(x)}</li>`).join("")}</ul></div>`).join("")}</div>`;
+      ${CHANGELOG.slice(0, 1).map((c) => `<div class="changelog"><div class="small"><b>v${esc(c.version)}</b> · ${esc(fmtDate(c.date, { month: "short", day: "numeric", year: "numeric" }))}</div><ul>${c.items.map((x) => `<li class="small">${esc(x)}</li>`).join("")}</ul></div>`).join("")}
+      <details class="disclose"><summary class="small">Earlier versions (${CHANGELOG.length - 1})</summary>${CHANGELOG.slice(1).map((c) => `<div class="changelog"><div class="small"><b>v${esc(c.version)}</b> · ${esc(fmtDate(c.date, { month: "short", day: "numeric", year: "numeric" }))}</div><ul>${c.items.map((x) => `<li class="small">${esc(x)}</li>`).join("")}</ul></div>`).join("")}</details></div>`;
   else if (pane === "data") body = `
     <div class="set-group"><h4>Back up or move data</h4>
       <p class="help small muted">Everything is stored only in this browser. Copy a backup to keep it, or paste one to restore it.</p>
@@ -3644,7 +3798,7 @@ function settingsDialog() {
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="dialog-head"><h3 id="settings-title">Settings</h3><button class="btn icon ghost" data-act="close-dialog" aria-label="Close settings" id="settings-close">${ICON.close}</button></div>
     <div class="dialog-body">
-      <nav class="dialog-nav" role="tablist" aria-label="Settings sections">${panes.map(([k, l]) => `${k === "research" ? '<div class="nav-head" role="presentation">Reviewer settings</div>' : k === "appearance" ? '<div class="nav-head" role="presentation">General settings</div>' : ""}<button type="button" role="tab" data-act="settings-pane" data-v="${k}" aria-selected="${pane === k}" class="${k === "research" || k === "study" ? "study-pane" : ""}">${l}</button>`).join("")}</nav>
+      <nav class="dialog-nav" role="tablist" aria-label="Settings sections">${panes.map(([k, l]) => `${k === "research" ? `<div class="nav-head" role="presentation">${esc(LABELS.navHead)}</div>` : k === "appearance" ? '<div class="nav-head" role="presentation">General settings</div>' : ""}<button type="button" role="tab" data-act="settings-pane" data-v="${k}" aria-selected="${pane === k}" class="${k === "research" || k === "study" ? "study-pane" : ""}">${l}</button>`).join("")}</nav>
       <div class="dialog-pane" role="tabpanel">${body}</div>
     </div></div>`;
 }
@@ -3668,7 +3822,7 @@ const VIEW_GUIDE = {
     saves: ["One entry updates the current level, the small groups, the learner record, and the PowerSchool file. There is no second gradebook to keep in sync.",
       "Keyboard scoring with auto-advance lets you score a full class without reaching for the mouse.",
       "Retries are flagged in the same row instead of on a separate list."],
-    lens: "Entry burden (Goals 1 and 3): time between scores and how often scores are corrected (Settings › Study data)." },
+    lens: "Usage log: time between scores and how often scores are corrected, recorded only in this browser (Settings › Design checks)." },
   class: { name: "Class",
     purpose: "Turn current levels into instructional groups and plans.",
     how: ["Distribution bars show how a class is spread across levels 1–4 on each standard.",
@@ -3761,11 +3915,11 @@ function supPill(sid, compact) {
   const hide = isResearch();
   let out = "";
   if (s.plan) {
-    const detail = hide ? "Details hidden while research details are on" : s.accommodations.join(", ") + (s.modifications ? ` · Modifications: ${s.modifications}` : "");
+    const detail = hide ? `Details hidden while ${LABELS.layer.toLowerCase()} is on` : s.accommodations.join(", ") + (s.modifications ? ` · Modifications: ${s.modifications}` : "");
     out += ` <span class="pill sup ${s.plan === "IEP" ? "iep" : "p504"}" title="${esc(s.plan)}: ${esc(detail)}"${compact ? "" : tip("supports", sid)}>${esc(s.plan)}</span>`;
   }
   if (s.ml && /^Active|^Monitored/.test(s.ml.status)) {
-    const detail = hide ? "Details hidden while research details are on" : `${s.ml.status}${s.ml.proficiency ? ` · ELP ${s.ml.proficiency}` : ""}${(s.ml.supports || []).length ? ` · ${s.ml.supports.join(", ")}` : ""}`;
+    const detail = hide ? `Details hidden while ${LABELS.layer.toLowerCase()} is on` : `${s.ml.status}${s.ml.proficiency ? ` · ELP ${s.ml.proficiency}` : ""}${(s.ml.supports || []).length ? ` · ${s.ml.supports.join(", ")}` : ""}`;
     out += ` <span class="pill sup ml" title="Multilingual learner: ${esc(detail)}"${compact ? "" : tip("supports", sid)}>ML${s.ml.status.startsWith("Monitored") ? "·M" : ""}</span>`;
   }
   return out;
@@ -3776,10 +3930,10 @@ function supportsRow(st) {
   if (!s || (!s.plan && !hasMl)) return `<div class="sup-row" data-tip="supports-row"><span class="small muted">No IEP, 504, or ML status recorded.</span><button class="btn sm ghost" data-act="edit-supports">Add student supports</button></div>`;
   const hidden = isResearch();
   const plan = s.plan ? `<span class="pill sup ${s.plan === "IEP" ? "iep" : "p504"}">${esc(s.plan)}</span>
-    ${hidden ? `<span class="small muted">Accommodations are hidden while research details are on.</span>` : `<span class="sup-list">${s.accommodations.map((a) => `<span class="htag">${esc(a)}</span>`).join("")}${s.other ? `<span class="htag">${esc(s.other)}</span>` : ""}</span>
+    ${hidden ? `<span class="small muted">Accommodations are hidden while ${esc(LABELS.layer.toLowerCase())} is on.</span>` : `<span class="sup-list">${s.accommodations.map((a) => `<span class="htag">${esc(a)}</span>`).join("")}${s.other ? `<span class="htag">${esc(s.other)}</span>` : ""}</span>
     ${s.modifications ? `<span class="small"><b>Modifications:</b> ${esc(s.modifications)}</span>` : ""}`}` : "";
   const ml = hasMl ? `<span class="sup-line"><span class="pill sup ml">ML · ${esc(ML_SHORT[s.ml.status] || s.ml.status)}</span>
-    ${hidden ? `<span class="small muted">ML details are hidden while research details are on.</span>` : `${s.ml.proficiency ? `<span class="small">ELP level <b>${esc(s.ml.proficiency)}</b>${s.ml.source ? ` (${esc(s.ml.source)}${s.ml.assessedOn ? `, ${esc(fmtDate(s.ml.assessedOn))}` : ""})` : ""}</span>` : ""}
+    ${hidden ? `<span class="small muted">ML details are hidden while ${esc(LABELS.layer.toLowerCase())} is on.</span>` : `${s.ml.proficiency ? `<span class="small">ELP level <b>${esc(s.ml.proficiency)}</b>${s.ml.source ? ` (${esc(s.ml.source)}${s.ml.assessedOn ? `, ${esc(fmtDate(s.ml.assessedOn))}` : ""})` : ""}</span>` : ""}
     ${s.ml.homeLanguage ? `<span class="small muted">Home language: ${esc(s.ml.homeLanguage)}</span>` : ""}
     <span class="sup-list">${(s.ml.supports || []).map((a) => `<span class="htag">${esc(a)}</span>`).join("")}</span>`}</span>` : "";
   return `<div class="sup-row" data-tip="supports-row">${plan ? `<span class="sup-line">${plan}</span>` : ""}${ml}
@@ -3854,7 +4008,7 @@ function historyTab(st) {
     ${[1, 2, 3, 4].map((l) => `<line x1="${pl}" x2="${W - pr}" y1="${y(l)}" y2="${y(l)}" stroke="${l === 3 ? "var(--l3)" : "var(--line)"}" ${l === 3 ? 'stroke-dasharray="5 4" stroke-width="1.5"' : ""}/><text x="${pl - 8}" y="${y(l) + 4}" text-anchor="end">${l}</text>`).join("")}
     <text x="${W - pr}" y="${y(3) - 5}" text-anchor="end" style="fill:var(--l3)">Target: 3 (Meets)</text>
     ${lines}
-    ${periods.map((p, i) => `<text x="${x(i)}" y="${H - 18}" text-anchor="middle">${esc(p.label)}</text><text x="${x(i)}" y="${H - 4}" text-anchor="middle" style="fill:var(--ink-3)">${p.n} results</text>`).join("")}
+    ${periods.map((p, i) => { const an = periods.length > 1 && i === periods.length - 1 ? "end" : i === 0 ? "start" : "middle"; const tx = an === "end" ? x(i) + 4 : an === "start" ? x(i) - 4 : x(i); const short = String(p.label).replace(/^Gr\s*/i, ""); return `<text class="xl-long" x="${tx}" y="${H - 18}" text-anchor="${an}">${esc(p.label)}</text><text class="xl-long" x="${tx}" y="${H - 4}" text-anchor="${an}" style="fill:var(--ink-3)">${p.n} results</text><text class="xl-short" x="${tx}" y="${H - 10}" text-anchor="${an}"><title>${esc(p.label)} · ${p.n} results</title>${esc(short)}</text>`; }).join("")}
   </svg>` : "";
   const legend = `<div class="dom-legend">${domains.map((dm, di) => `<button class="dom-key ${hidden.has(dm.name) ? "off" : ""}" data-act="growth-dom" data-v="${esc(dm.name)}" aria-pressed="${!hidden.has(dm.name)}"><i style="background:${DOMAIN_COLORS[di % DOMAIN_COLORS.length]}"></i>${esc(dm.name)}</button>`).join("")}</div>`;
   const grid = periods.length ? `<div class="table-wrap"><table class="dom-grid"><thead><tr><th>Domain</th>${periods.map((p) => `<th class="${p.current ? "cur" : ""}">${esc(p.label)}</th>`).join("")}</tr></thead>
@@ -3973,7 +4127,7 @@ const TRY_TASKS = [
   { id: "student", title: "Open a student record",   how: "Pick any student and look at their levels.",          go: "students" },
   { id: "compare", title: "Compare the two grades",  how: "See one student's grade averaged vs. mastery.",       dialog: "how-grades" },
   { id: "export",  title: "Export a gradebook file", how: "Download a PowerSchool import file.",                 go: "gradebook" },
-  { id: "send",    title: "Send your feedback",      how: "Answer 3 quick questions and send.",                  dialog: "send-feedback" }
+  { id: "send",    title: "Send your feedback",      how: "Answer 3 quick design questions and send.",           dialog: "send-feedback" }
 ];
 function tryMark(id) {
   if (!state.tryThis || state.tryThis[id] || !TRY_TASKS.some((t) => t.id === id)) return;
@@ -3994,7 +4148,7 @@ function previewBanner() {
     </div>
     <div class="db-actions">
       <button class="btn sm" data-act="comment-start" aria-keyshortcuts="C" title="Comment on any part of the page (C)">💬 Comment${n ? ` <span class="pill">${n}</span>` : ""}</button>
-      <button class="btn sm ${ui.context ? "on-btn" : ""}" data-act="context-toggle" aria-pressed="${!!ui.context}" aria-keyshortcuts="E" title="Explain this screen (E)">ⓘ Context${isResearch() ? ' <span class="pill study-tag">Research</span>' : ""}</button>
+      <button class="btn sm ${ui.context ? "on-btn" : ""}" data-act="context-toggle" aria-pressed="${!!ui.context}" aria-keyshortcuts="E" title="Explain this screen (E)">ⓘ Context${isResearch() ? ` <span class="pill study-tag">${esc(LABELS.layerShort)}</span>` : ""}</button>
       <button class="btn sm" data-act="guide-menu" aria-haspopup="menu" aria-expanded="${transient.menu === "guide"}" id="guide-btn">Guide <span class="pill">${tryDone()}/${TRY_TASKS.length}</span> ▾</button>
       <button class="btn sm primary" data-act="open-dialog" data-v="send-feedback">Send feedback</button>
     </div></div>`;
@@ -4018,13 +4172,13 @@ function dlg(id, title, body, foot, size = "sm") {
     ${foot ? `<div class="dialog-foot">${foot}</div>` : ""}</div>`;
 }
 
-/* Research layer card (welcome screen): off by default, with a small looping preview of what it adds. */
+/* Technical details card (welcome screen): off by default, with a small looping preview of what it adds. */
 function researchCard() {
   const on = isResearch();
   const code = COMPETENCIES[0] ? smtString(COMPETENCIES[0], { level: 3, date: "2026-11-17", method: "P" }) : "";
   return `<div class="wr-card ${on ? "on" : ""}">
-    <div class="wr-top"><div><b>Research layer</b> <span class="small muted">(optional)</span></div>
-      <button class="mode-switch ${on ? "on" : ""}" role="switch" aria-checked="${on}" data-act="toggle-research" aria-label="Research layer"><span class="sw" aria-hidden="true"><span></span></span><span>${on ? "On" : "Off"}</span></button></div>
+    <div class="wr-top"><div><b>${esc(LABELS.layer)}</b> <span class="small muted">(optional)</span></div>
+      <button class="mode-switch ${on ? "on" : ""}" role="switch" aria-checked="${on}" data-act="toggle-research" aria-label="${esc(LABELS.layer)}"><span class="sw" aria-hidden="true"><span></span></span><span>${on ? "On" : "Off"}</span></button></div>
     <div class="wr-preview" aria-label="Preview: adds each level's SMT code and the averaged grade">
       <div class="wr-row"><span class="small"><b>Maya R.</b> · ${esc(COMPETENCIES[0] ? COMPETENCIES[0].standard : "Standard")}</span><span class="lv lv-3"><span class="n">3</span>Meets</span>
         <span class="wr-add wr-avg"><span class="tiny muted">Averaged</span> <b>C 74%</b> <span class="pill good">+4</span></span></div>
@@ -4035,7 +4189,8 @@ function researchCard() {
 /* ---------- welcome (one screen, under 70 words) ---------- */
 function welcomeDialog() {
   const body = `
-    <p><b>Welcome!</b> This is an early research prototype of a standards-based grading tool. <b>Every student is fictional. Please don't enter real student information.</b></p>
+    <p><b>Welcome!</b> ${esc(LABELS.welcome)} <b>Every student is fictional. Please don't enter real student information.</b></p>
+    ${LABELS.welcomeAnon ? `<p class="small muted">${esc(LABELS.welcomeAnon)}</p>` : ""}
     <p>Try a few tasks (about 10 minutes). Use <b>Comment</b> to leave notes on anything, then select <b>Send feedback</b>.</p>
     <p><b>Pick a sample teacher to start:</b></p>
     <div class="welcome-picks">${Object.entries(PROFILE_CACHE_LABELS).map(([k, v]) => `<button class="pick" data-act="welcome-pick" data-v="${k}"><b>${esc(v)}</b><span class="small muted">${esc(PROFILE_COURSES[k])}</span></button>`).join("")}</div>
@@ -4045,8 +4200,14 @@ function welcomeDialog() {
 
 /* ---------- Send feedback / Copy my comments ---------- */
 const SCREEN_NAMES = { today: "Today", score: "Score", class: "Class", students: "Students", gradebook: "Gradebook" };
-const screenLabel = () => `${SCREEN_NAMES[ui.tab] || ui.tab}${ui.tab === "today" && ui.todayView === "queue" ? " › Retry queue" : ""}${ui.tab === "class" ? ` › ${cap1(ui.classSub || "overview")}` : ""}${ui.tab === "gradebook" ? ` › ${cap1(ui.gbSub || "scoresheet")}` : ""} · ${PROFILE.name}${isResearch() ? " · research layer on" : ""}${ui.context ? " · context open" : ""}`;
+const screenLabel = () => `${SCREEN_NAMES[ui.tab] || ui.tab}${ui.tab === "today" && ui.todayView === "queue" ? " › Retry queue" : ""}${ui.tab === "class" ? ` › ${cap1(ui.classSub || "overview")}` : ""}${ui.tab === "gradebook" ? ` › ${cap1(ui.gbSub || "scoresheet")}` : ""} · ${PROFILE.name}${isResearch() ? ` · ${LABELS.layer.toLowerCase()} on` : ""}${ui.context ? " · context open" : ""}`;
+/* Design preview: only the design-feedback form is reachable. The study form (v0.49) is used only when PHASE is "study". */
 function feedbackFormUrl() {
+  const base = PHASE === "study" ? studyFormUrl() : FEEDBACK_FORM.url;
+  if (!base) return "";
+  return base.replace(/VERSION/g, encodeURIComponent(`v${APP_VERSION}`)).replace(/SCREEN/g, encodeURIComponent(screenLabel()));
+}
+function feedbackFormUrlUnused() {
   if (!FEEDBACK_FORM.url) return "";
   return FEEDBACK_FORM.url.replace(/VERSION/g, encodeURIComponent(`v${APP_VERSION}`)).replace(/SCREEN/g, encodeURIComponent(screenLabel()));
 }
@@ -4062,7 +4223,7 @@ function feedbackParts() {
 }
 function addQuickComment(text) {
   state.feedback.push({ id: "f" + Date.now().toString(36), t: new Date().toISOString(), view: ui.tab, key: "general", label: "General comment", context: screenLabel(),
-    type: "comment", text, reviewer: state.reviewer || "", appVersion: APP_VERSION });
+    type: "comment", text, appVersion: APP_VERSION });
   save();
 }
 
@@ -4114,7 +4275,7 @@ function gradesDialog() {
     ${example}
     <details class="disclose"><summary>Glossary (${G.length} terms)</summary><dl class="glossary" style="margin-top:8px">${G.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl></details>
     <details class="disclose"><summary>How the 33-character SMT code works</summary><div class="stack" style="gap:6px;margin-top:8px">${howItWorks().map(([t, b], i) => `<details class="disclose guide" ${i === howItWorks().length - 1 ? "open" : ""}><summary>${esc(t)}</summary><div class="guide-body">${b}</div></details>`).join("")}</div></details>
-    ${isResearch() ? `<p class="small muted">Research details: each current level is also encoded as a 33-character SMT code, shown on the student transcript and in the research file.</p>` : ""}`;
+    ${isResearch() ? `<p class="small muted">${esc(LABELS.layer)}: each current level is also encoded as a 33-character SMT code, shown on the student transcript and in the sample research file.</p>` : ""}`;
   return dlg("gx", "How grades are calculated", body, `<span></span><button class="btn primary" data-act="open-dialog" data-v="send-feedback">Send feedback</button>`, "md");
 }
 
@@ -4132,38 +4293,72 @@ function courseAsOf(st, date) {
   const pct = vals.length ? Math.round(mean(vals)) : null;
   return { pct, letter: letter(pct) };
 }
-/* Questions asked inside the dashboard. Add or edit entries here; answers go out with the reviewer's combined feedback. */
-const CHOICES = [
-  { id: "attempt", q: "When a student is assessed on a standard more than once, which attempt should count?",
-    opts: [["latest", "The most recent attempt (growth counts, and so does a later slip)"], ["highest", "The highest attempt (a grade never goes down)"], ["confirm", "The most recent, but mastery needs a second attempt at 3 or above"], ["depends", "It depends / not sure"]] },
-  { id: "gradebook", q: "How would your school use the PowerSchool gradebook?",
-    opts: [["assessments", "Send each assessment's scores (one column per quiz, lab, or project)"], ["mastery", "Keep a mastery gradebook (one running score per standard that updates as students grow)"], ["both", "Both"], ["depends", "It depends / not sure"]] },
-  { id: "cadence", q: "How often should course grades in PowerSchool be updated to show progress toward mastery?",
-    opts: [["every", "After every scored assessment"], ["weekly", "Weekly"], ["biweekly", "Every two weeks"], ["reports", "Only at progress reports and quarter ends"]] },
-  { id: "display", q: "Which view of a student's progress fits your school?",
-    opts: [["average", "A regular gradebook: scores and a running average"], ["mastery", "A mastery graph: each standard's level over time"], ["both", "Both, side by side"], ["depends", "It depends / not sure"]] },
-  { id: "habits", q: "Where should work habits (on time, prepared, participation) be reported?",
-    opts: [["beside", "Next to the mastery grade on the report card, but not part of it"], ["comments", "Only in comments and conferences"], ["mixed", "Mixed into the course grade, as many gradebooks do now"], ["depends", "It depends / not sure"]] },
-  { id: "transcript", q: "How much should a student's learner record show families and colleges?",
-    opts: [["summary", "A summary: course grade and standards met"], ["full", "The full record: each standard's level, the rubric, and links to student work"], ["split", "Full for families and students, summary for colleges"], ["depends", "It depends / not sure"]] }
+/* Held for the IRB-approved study form. Do not show in the design preview. (v0.47.6 wording, kept for v0.49.) */
+const STUDY_QUESTIONS_V049 = {
+  USEFUL: { id: "useful", q: "How useful would a tool like this be for your school?", opts: [["1", "1 Not useful"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5 Very useful"], ["na", "Not my role"]] },
+  CHOICES: [
+    { id: "attempt", q: "When a student is assessed on a standard more than once, which attempt should count?",
+      opts: [["latest", "The most recent attempt (growth counts, and so does a later slip)"], ["highest", "The highest attempt (a grade never goes down)"], ["confirm", "The most recent, but mastery needs a second attempt at 3 or above"], ["depends", "It depends / not sure"]] },
+    { id: "gradebook", q: "How would your school use the PowerSchool gradebook?",
+      opts: [["assessments", "Send each assessment's scores (one column per quiz, lab, or project)"], ["mastery", "Keep a mastery gradebook (one running score per standard that updates as students grow)"], ["both", "Both"], ["depends", "It depends / not sure"]] },
+    { id: "cadence", q: "How often should course grades in PowerSchool be updated to show progress toward mastery?",
+      opts: [["every", "After every scored assessment"], ["weekly", "Weekly"], ["biweekly", "Every two weeks"], ["reports", "Only at progress reports and quarter ends"]] },
+    { id: "display", q: "Which view of a student's progress fits your school?",
+      opts: [["average", "A regular gradebook: scores and a running average"], ["mastery", "A mastery graph: each standard's level over time"], ["both", "Both, side by side"], ["depends", "It depends / not sure"]] },
+    { id: "habits", q: "Where should work habits (on time, prepared, participation) be reported?",
+      opts: [["beside", "Next to the mastery grade on the report card, but not part of it"], ["comments", "Only in comments and conferences"], ["mixed", "Mixed into the course grade, as many gradebooks do now"], ["depends", "It depends / not sure"]] },
+    { id: "transcript", q: "How much should a student's learner record show families and colleges?",
+      opts: [["summary", "A summary: course grade and standards met"], ["full", "The full record: each standard's level, the rubric, and links to student work"], ["split", "Full for families and students, summary for colleges"], ["depends", "It depends / not sure"]] }
+  ],
+  OPEN: [
+    { id: "timesaver", q: "What would save you the most time, if anything?" },
+    { id: "stopper", q: "What would most likely stop your school from using a tool like this?" }
+  ]
+};
+/* Design questions (preview). Answers to retired ids stay in storage but are never shown or copied. */
+const DESIGN_QUICK = [
+  { id: "ease", q: "Overall, how easy was the dashboard to use?",
+    opts: [["1", "1 Very hard"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5 Very easy"]] },
+  { id: "grades_clear", q: "After \u201cCompare the two grades,\u201d could you explain to someone why the mastery grade and the averaged grade are different?",
+    opts: [["yes", "Yes, clearly"], ["mostly", "Mostly"], ["no", "Not really"], ["skipped", "I didn't get to it"]] }
 ];
-const OPEN_QUESTIONS = [
+const DESIGN_OPEN_QUICK = { id: "change", q: "If you could change one thing about the design, what would it be?" };
+const DESIGN_MORE = [
+  { id: "attempt_display", q: "Look at the two examples of a student who slipped after a high score. Which one makes it clearer how the grade was decided?",
+    opts: [["a", "Example A"], ["b", "Example B"], ["same", "About the same"], ["neither", "Neither is clear"]], example: "attempt" },
+  { id: "progress_display", q: "Which view makes a student's progress easier to read?",
+    opts: [["average", "Scores with a running average"], ["graph", "Mastery graph per standard"], ["both", "Seeing both side by side"], ["unsure", "Not sure"]], example: "display" },
+  { id: "habits_display", q: "Is it clear that work habits are reported separately from the mastery grade?",
+    opts: [["yes", "Yes"], ["somewhat", "Somewhat"], ["no", "No"]], example: "habits" },
+  { id: "record_display", q: "Comparing the summary and the full learner record, which is easier to understand at a glance?",
+    opts: [["summary", "Summary"], ["full", "Full record"], ["same", "About the same"]], example: "transcript" },
+  { id: "export_clear", q: "Was it clear what the PowerSchool export file would do and where it would go?",
+    opts: [["yes", "Yes"], ["somewhat", "Somewhat"], ["no", "No"], ["skipped", "I didn't try it"]], example: null },
+  { id: "labels", q: "Were any words or labels unclear? (for example: mastery grade, retry, Level 2 Approaching, MTSS)", open: true }
+];
+const DESIGN_OPEN_MORE = [
   { id: "confusing", q: "What was confusing, or took longer than it should?" },
-  { id: "timesaver", q: "What would save you the most time, if anything?" },
-  { id: "stopper", q: "What would most likely stop your school from using a tool like this?" }
+  { id: "missing", q: "Was anything missing that you expected to find?" },
+  { id: "phone", q: "If you used a phone or tablet, what was hard to do?" }
 ];
-const USEFUL = { id: "useful", q: "How useful would a tool like this be for your school?", opts: [["1", "1 Not useful"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5 Very useful"], ["na", "Not my role"]] };
-const CHANGE_Q = { id: "change", q: "If you could change one thing, what would it be?" };
-const QUICK_CHOICES = ["attempt"];
-const MORE_ORDER = ["transcript", "habits", "gradebook", "display", "cadence"];
-const answeredCount = () => [USEFUL, ...CHOICES].filter((c) => state.choices[c.id]?.pick).length + [CHANGE_Q, ...OPEN_QUESTIONS].filter((o) => state.choices[o.id]?.text).length;
-const questionCount = () => 2 + CHOICES.length + OPEN_QUESTIONS.length;
+const DESIGN_PICKS = [...DESIGN_QUICK, ...DESIGN_MORE.filter((q) => !q.open)];
+const DESIGN_TEXTS = [DESIGN_OPEN_QUICK, ...DESIGN_MORE.filter((q) => q.open), ...DESIGN_OPEN_MORE];
+/* Which policy appears as Example A is randomized once per browser session; the assignment is saved with the answer. */
+const AB = (() => {
+  let v = null;
+  try { v = sessionStorage.getItem("smt_ab_attempt"); } catch (e) { /* storage may be blocked */ }
+  if (v !== "latest" && v !== "highest") { v = Math.random() < 0.5 ? "latest" : "highest"; try { sessionStorage.setItem("smt_ab_attempt", v); } catch (e) { /* ignore */ } }
+  return { A: v, B: v === "latest" ? "highest" : "latest" };
+})();
+const abNote = () => `A=${AB.A}, B=${AB.B}`;
+const answeredCount = () => DESIGN_PICKS.filter((c) => state.choices[c.id]?.pick).length + DESIGN_TEXTS.filter((o) => state.choices[o.id]?.text).length;
+const questionCount = () => DESIGN_PICKS.length + DESIGN_TEXTS.length;
 const choiceLabel = (c, pick) => (c.opts.find((o) => o[0] === pick) || [pick, pick])[1];
 function choiceBox(c) {
   const cur = state.choices[c.id] || {};
   return `<div class="choice-form" data-choice="${c.id}" role="group" aria-labelledby="q-${c.id}">
     <div class="small" id="q-${c.id}"><b>${esc(c.q)}</b></div>
-    <div class="choice-opts ${c.id === "useful" ? "inline" : ""}">${c.opts.map(([v, l]) => `<label class="check small"><input type="radio" name="pick-${c.id}" value="${v}" data-choice="${c.id}" ${cur.pick === v ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>
+    <div class="choice-opts ${c.id === "useful" || c.id === "ease" ? "inline" : ""}">${c.opts.map(([v, l]) => `<label class="check small"><input type="radio" name="pick-${c.id}" value="${v}" data-choice="${c.id}" ${cur.pick === v ? "checked" : ""}> ${esc(l)}</label>`).join("")}</div>
     </div>`;
 }
 /* The student whose graded standards change level the most (up and down), for the mastery-graph example. */
@@ -4220,11 +4415,11 @@ function choiceVisuals() {
     const pl = { ...currentPolicy(), rule: "latest", confirm: false }, ph = { ...currentPolicy(), rule: "highest", confirm: false };
     const l = evaluate(att, pl), h = evaluate(att, ph);
     const cl = courseUnder(st, { rule: "latest", confirm: false }), chh = courseUnder(st, { rule: "highest", confirm: false });
+    /* Panels are labeled Example A and B (randomized per session) so the question tests clarity, not a policy preference. */
+    const panel = (rule) => { const e = rule === "latest" ? l : h, cg = rule === "latest" ? cl : chh;
+      return `<div class="vs-col"><div class="vs-h">Example ${AB.A === rule ? "A" : "B"}</div><p>Standard level: ${chip(e)}</p><p class="small">Course grade: <b>${cg.letter} ${cg.pct}%</b></p><p class="tiny muted">How it's decided: ${rule === "latest" ? "the most recent attempt counts" : "the highest attempt counts"} (${att.map((a) => a.level).join(" → ")} gives ${e.level}).</p></div>`; };
     html.attempt = `<p class="tiny muted">${esc(nameOf(st))}, ${esc(c.standard)} ${esc(c.title)}: ${att.map((a) => lvChip(a.level)).join(" → ")}</p>
-      <div class="vs">
-        <div class="vs-col"><div class="vs-h">Most recent attempt</div><p>Standard level: ${chip(l)}</p><p class="small">Course grade: <b>${cl.letter} ${cl.pct}%</b></p><p class="tiny muted">Shows where the student is now. A bad day late in the unit lowers the grade until the next attempt.</p></div>
-        <div class="vs-col"><div class="vs-h">Highest attempt</div><p>Standard level: ${chip(h)}</p><p class="small">Course grade: <b>${chh.letter} ${chh.pct}%</b></p><p class="tiny muted">Rewards the best evidence and never drops. It can overstate what the student can do today.</p></div>
-      </div>`;
+      <div class="vs">${panel(AB.A)}${panel(AB.B)}</div>`;
   }
   if (ex) {
     const { st } = ex, m = metrics(st), sec = SEC[st.sectionId];
@@ -4279,6 +4474,10 @@ function choiceVisuals() {
           ${r.entries.find((x) => x.e.artifactUrl) ? `<div class="tiny">Evidence: link to ${esc(r.entries.find((x) => x.e.artifactUrl).e.artifactType || "student work")}</div>` : ""}</div>`).join("")}
         <p class="tiny muted">${m.mastered} of ${m.active.length} standards at Meets or above · Work habits: ${esc(currentHabit(st.id) || "–")} · each standard's current level, rubric, and evidence follow.</p></div></div>
       <p class="tiny muted">Same three assessments both ways. Scores use the gradebook export setting (${esc(exportTypeLabel())}).</p>`;
+    html.habits = `<div class="vs"><div class="vs-col"><div class="vs-h">Student summary</div>
+        <p class="small"><b>${esc(nameOf(st))}</b> · ${esc(sec.name)}</p>
+        <p class="small">Mastery grade: <b>${m.policyLetter} ${m.policyPct}%</b> <span class="tiny muted">(${m.mastered} of ${m.active.length} standards at Meets or above)</span></p>
+        <p class="small">Work habits: <b>${esc(currentHabit(st.id) || "–")}</b> <span class="tiny muted">(reported on its own line)</span></p></div></div>`;
   }
   return html;
 }
@@ -4292,19 +4491,17 @@ function feedbackDialog() {
   const warn = `<p class="fict-warn" role="note"><b>${esc(FICTION_WARNING)}</b></p>`;
   let body = "", foot = "", title = "Send feedback";
   if (step === "quick") {
-    const html = choiceVisuals();
-    title = "Send feedback · Quick questions";
+    title = "Send feedback · 3 quick questions";
     body = `${warn}
-      <section class="choice">${choiceBox(USEFUL)}</section>
-      ${QUICK_CHOICES.map((id) => choiceSection(CHOICES.find((c) => c.id === id), html[id])).join("")}
-      <section class="choice">${openBox(CHANGE_Q)}</section>`;
-    foot = `<button class="btn" data-act="fb-step" data-v="more" data-path="full">Answer 5 more questions (about 4 min)</button><button class="btn primary" data-act="fb-step" data-v="send">Send now</button>`;
+      ${DESIGN_QUICK.map((c) => `<section class="choice">${choiceBox(c)}</section>`).join("")}
+      <section class="choice">${openBox(DESIGN_OPEN_QUICK)}</section>`;
+    foot = `<button class="btn" data-act="fb-step" data-v="more" data-path="full">Answer ${DESIGN_MORE.length} more (about 4 min)</button><button class="btn primary" data-act="fb-step" data-v="send">Send now</button>`;
   } else if (step === "more") {
     const html = choiceVisuals();
-    title = "Send feedback · 5 more questions";
-    body = `${warn}<p class="small muted">Optional. These decisions aren't settled, and schools differ; “it depends” is a useful answer too.</p>
-      ${MORE_ORDER.map((id) => choiceSection(CHOICES.find((c) => c.id === id), html[id])).join("")}
-      <section class="choice"><div class="small"><b>A few open questions</b> <span class="muted">(optional)</span></div>${OPEN_QUESTIONS.map(openBox).join("")}</section>`;
+    title = `Send feedback · ${DESIGN_MORE.length} more questions`;
+    body = `${warn}<p class="small muted">Optional. Each question is about how clearly the tool shows something. Open “See example” to compare.</p>
+      ${DESIGN_MORE.map((c) => (c.open ? `<section class="choice">${openBox(c)}</section>` : choiceSection(c, c.example ? html[c.example] : ""))).join("")}
+      <section class="choice"><div class="small"><b>A few open questions</b> <span class="muted">(optional)</span></div>${DESIGN_OPEN_MORE.map(openBox).join("")}</section>`;
     foot = `<button class="btn ghost" data-act="fb-step" data-v="quick">← Back</button><button class="btn primary" data-act="fb-step" data-v="send">Continue to send</button>`;
   } else {
     const fb = state.feedback, url = feedbackFormUrl(), parts = feedbackParts();
@@ -4319,7 +4516,7 @@ function feedbackDialog() {
         : `<p class="small muted">No comments yet. Use <b>Comment</b> (or press C) to point at any part of the page and leave a note.</p>`}
       <label class="field" for="sf-text">Add a comment about the whole tool (optional)<textarea id="sf-text" rows="2" placeholder="What was clear, confusing, or missing?">${esc(transient.sfDraft || "")}</textarea></label>
       <div class="row tight"><button class="btn sm" data-act="sf-add">Add comment</button></div>
-      <label class="field" for="fb-name">Your name (optional)<input id="fb-name" type="text" value="${esc(state.reviewer || "")}" autocomplete="off"></label>
+      <p class="small anon-note" role="note">Your feedback is anonymous. Please don't include your name, your school, or any student information.</p>
       <div class="sf-go">
         ${url ? (parts.length === 1
           ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-act="sf-open">Copy everything and open the form ↗</a>
@@ -4327,7 +4524,7 @@ function feedbackDialog() {
           : `<p class="small">Your feedback is long, so it's split into ${parts.length} parts to fit the form. Paste part 1 and submit, then open the form again for the next part.</p>
              <div class="row tight">${parts.map((_, i) => `<button class="btn sm" data-act="copy-part" data-v="${i}">${ICON.copy} Copy part ${i + 1}</button>`).join("")}</div>
              <a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-act="sf-open" data-nocopy="1">Open the form ↗</a>`)
-          : `<p class="small muted">The feedback form link hasn't been set up yet. Copy everything and email it to the researcher.</p>`}
+          : `<p class="small muted">The feedback form link hasn't been set up yet. Copy everything and send it by email.</p>`}
         <p class="small"><button class="linklike" data-act="copy-comments">Copy only</button> · <button class="linklike" data-act="fb-export">Download as a file</button></p>
       </div>
       <p class="tiny muted">Nothing leaves this device until you send it. No student data is included.</p>`;
@@ -4351,18 +4548,18 @@ function exportLogCard() {
   const log = [...state.exportLog].reverse().slice(0, 12);
   const pv = state.policyHistory.reduce((a, v) => (!a || v.version > a.version ? v : a), null);
   return `<section class="card stack" data-tip="export-log">
-    <div><h3>Export log and reproduction</h3><p class="small muted">Every download is logged with the app version, grading policy version, settings, and a SHA-256 fingerprint. “Check” rebuilds the file from the evidence recorded by then and confirms it matches exactly.</p></div>
+    <div><h3>Export log and reproduction</h3><p class="small muted">Every download is logged with the app version, grading policy version, rule IDs, settings, and a SHA-256 fingerprint. “Check” rebuilds the file from the evidence recorded by then and confirms it matches exactly.</p></div>
     <p class="small">Grading policy v${pv.version}${pv.reason ? ` (${esc(pv.reason)})` : ""}. ${state.policyHistory.length > 1 ? `${state.policyHistory.length} versions so far; each preview edit makes a new version. ` : ""}The locked policy with required reasons arrives in the pilot build.</p>
-    ${log.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>File</th><th>App</th><th>Policy</th><th></th></tr></thead><tbody>${log.map((x) => `<tr>
-      <td class="small">${esc(x.ts.slice(5, 16).replace("T", " "))}</td><td class="small mono-wrap">${esc(x.file)}</td><td class="small">v${esc(x.appVersion)}</td><td class="small">v${x.policyVersion}</td>
+    ${log.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>File</th><th>App</th><th>Policy</th><th>Rules</th><th></th></tr></thead><tbody>${log.map((x) => `<tr>
+      <td class="small">${esc(x.ts.slice(5, 16).replace("T", " "))}</td><td class="small mono-wrap">${esc(x.file)}</td><td class="small">v${esc(x.appVersion)}</td><td class="small">v${x.policyVersion}</td><td class="tiny mono-wrap">${x.ruleIds ? esc(x.ruleIds.join(" ")) : '<span class="muted">(before rule IDs)</span>'}</td>
       <td class="small">${x.digest ? `<span class="row tight"><button class="btn sm ghost" data-act="repro-check" data-v="${x.id}">Check</button><button class="btn sm ghost" data-act="repro-dl" data-v="${x.id}">Download again</button></span><span class="tiny" id="repro-${x.id}"></span>` : '<span class="tiny muted">not reproducible (backup)</span>'}</td></tr>`).join("")}</tbody></table></div>` : `<p class="small muted">No exports yet. Download any file in the Gradebook and it will appear here.</p>`}
   </section>`;
 }
-/* Reviewer side panel: a pointer to the study-integrity tools (interactive tools live in Settings › Study data,
+/* Reviewer side panel: a pointer to the data-check tools (interactive tools live in Settings › Design checks,
    because clicks in the main page are captured for feedback in Reviewer view). */
 function integrityNote() {
   const a = smtAudit(), n = state.exportLog.length;
-  return `<section class="note-card"><div class="eyebrow">Study integrity</div>
+  return `<section class="note-card"><div class="eyebrow">${esc(LABELS.checksCard)}</div>
     <p class="small" style="margin-top:6px">${a.n - a.bad.length} of ${a.n} SMT codes valid · ${n} export${n === 1 ? "" : "s"} logged · grading policy v${policyVersionNow()}</p>
     <div class="row tight" style="margin-top:6px"><button class="btn sm" data-act="open-study">Export log, codebook, subgroups</button></div></section>`;
 }
@@ -4431,6 +4628,7 @@ function v47Change(t) {
 function v47Submit() { return false; }
 /* Answers save as the reviewer types or picks, without redrawing the window. */
 function saveAnswer(id, patch) {
+  if (id === "attempt_display" && patch.pick) patch = { ...patch, ab: abNote() };
   state.choices[id] = { ...(state.choices[id] || {}), ...patch, at: localIso(), appVersion: APP_VERSION };
   if (!state.choices[id].pick && !state.choices[id].text && !state.choices[id].why) delete state.choices[id];
   save();
@@ -4440,7 +4638,6 @@ function saveAnswer(id, patch) {
 function v47Input(t) {
   if (t.classList.contains("open-q")) { saveAnswer(t.dataset.choice, { text: t.value.trim() }); return true; }
   if (t.id === "sf-text") { transient.sfDraft = t.value; return true; }
-  if (t.id === "fb-name") { state.reviewer = t.value; save(); return true; }
   return false;
 }
 
@@ -4449,21 +4646,26 @@ function setMode(mode) {
   if (state.settings.mode === mode) return;
   state.settings.mode = mode;
   render();
-  toast(mode === "research" ? "Research layer on: SMT codes and averaged grades are shown" : "Research layer off");
+  toast(mode === "research" ? LABELS.layerOn : LABELS.layerOff);
 }
-/* Compact, form-ready version of everything the reviewer noted (Reviewer view comments, general comments, answers). */
+/* Compact, form-ready copy block. Contains nothing that identifies a person, school, role or district, and no usage log,
+   export fingerprints or salts. Order: version, phase, path, screen, Guide, quick answers, more answers, comments. */
 function feedbackFormText() {
   const fb = state.feedback, ch = state.choices;
-  const L = [`SMT Mastery Dashboard v${APP_VERSION}${PREVIEW ? " preview" : ""} · ${PROFILE.name} sample · screen: ${screenLabel()}${state.reviewer ? ` · from: ${state.reviewer}` : ""}`,
-    `Path: ${state.fbPath === "full" ? "full" : "quick"}`,
-    `Usefulness: ${ch.useful?.pick ? choiceLabel(USEFUL, ch.useful.pick) : "(not answered)"}`,
-    `Guide: ${tryDone()} of ${TRY_TASKS.length} tasks (${TRY_TASKS.filter((t) => state.tryThis[t.id]).map((t) => t.id).join(", ") || "none"})`, ""];
-  const answeredC = CHOICES.filter((c) => ch[c.id]?.pick || ch[c.id]?.why);
-  L.push(`WHICH FITS YOUR SCHOOL? (${answeredC.length} of ${CHOICES.length} answered)`);
-  answeredC.forEach((c) => { const a = ch[c.id]; L.push(`- ${c.q} ${a.pick ? choiceLabel(c, a.pick) : "(no choice)"}${a.why ? `. Why: ${a.why}` : ""}`); });
-  L.push("");
-  const opens = [CHANGE_Q, ...OPEN_QUESTIONS].filter((o) => ch[o.id]?.text);
-  if (opens.length) { L.push("OPEN QUESTIONS"); opens.forEach((o) => L.push(`- ${o.q} ${ch[o.id].text.replace(/\n+/g, " ")}`)); L.push(""); }
+  const ans = (c) => { const a = ch[c.id]; if (!a?.pick) return "(not answered)"; return `${a.pick}${c.id === "attempt_display" && a.ab ? ` [${a.ab}]` : ""} (${choiceLabel(c, a.pick)})`; };
+  const txt = (o) => (ch[o.id]?.text ? ch[o.id].text.replace(/\n+/g, " ") : "(not answered)");
+  const L = [`Version: ${APP_VERSION}`, `Phase: ${PHASE}`, `Path: ${state.fbPath === "full" ? "full" : "quick"}`,
+    `Screen: ${screenLabel()} (sample teacher, fictional data)`,
+    `Guide: ${tryDone()} of ${TRY_TASKS.length} tasks (${TRY_TASKS.filter((t) => state.tryThis[t.id]).map((t) => t.id).join(", ") || "none"})`, "",
+    "QUICK QUESTIONS",
+    ...DESIGN_QUICK.map((c) => `- ${c.id}: ${ans(c)} | ${c.q}`),
+    `- ${DESIGN_OPEN_QUICK.id}: ${txt(DESIGN_OPEN_QUICK)}`, ""];
+  const more = [...DESIGN_MORE, ...DESIGN_OPEN_MORE].filter((c) => (c.opts ? ch[c.id]?.pick : ch[c.id]?.text));
+  if (more.length) {
+    L.push(`MORE QUESTIONS (${more.length} of ${DESIGN_MORE.length + DESIGN_OPEN_MORE.length} answered)`);
+    more.forEach((c) => L.push(c.opts ? `- ${c.id}: ${ans(c)} | ${c.q}` : `- ${c.id}: ${txt(c)}`));
+    L.push("");
+  }
   const types = Object.fromEntries(FB_TYPES);
   const byView = Object.keys(VIEW_NAMES).map((v) => [v, fb.filter((f) => f.view === v)]).filter(([, x]) => x.length);
   if (byView.length) {
@@ -4543,7 +4745,7 @@ function startPick(opener) {
   document.body.classList.add("picking");
   const hint = layer("pick-hint", "pick-hint");
   hint.setAttribute("role", "status");
-  hint.innerHTML = `<span>${isPhone() ? "Tap" : "Click"} the part you want to comment on · Esc to cancel</span>
+  hint.innerHTML = `<span>${isPhone() ? "Tap" : "Click"} the part you want to comment on · Esc to cancel${state.feedback.length ? `<span class="tiny pick-anon">Comments are anonymous. Please don't include names or school details.</span>` : ""}</span>
     <span class="row tight"><button class="btn sm" data-act="comment-whole">Comment on this whole screen</button><button class="btn sm ghost" data-act="comment-cancel">Cancel</button></span>`;
   hint.hidden = false;
   document.addEventListener("click", pickClick, true);
@@ -4629,8 +4831,8 @@ function ctxHtml() {
   const a = smtAudit(), r = isResearch();
   const item = ([k, c], linked) => `<details class="ctx-item" ${linked ? `data-key="${esc(k)}"` : ""}><summary>${esc(c.title)}</summary><div class="guide-body">${c.body}${linked ? `<button class="linklike small" data-act="ctx-show" data-key="${esc(k)}">Show on page</button>` : ""}</div></details>`;
   return `<div class="ctx-research ${r ? "on" : ""}">
-      <button class="mode-switch ${r ? "on" : ""}" role="switch" aria-checked="${r}" data-act="toggle-research"><span class="sw" aria-hidden="true"><span></span></span><span>Research layer</span></button>
-      <p class="tiny muted">${r ? `On: SMT codes under current levels (Score, Students), an “Averaged” column in the Scoresheet, every correction in histories, research columns. ${a.n - a.bad.length} of ${a.n} codes valid · ${state.exportLog.length} export${state.exportLog.length === 1 ? "" : "s"} logged · policy v${policyVersionNow()}.` : "Turn on to see the study's research details on every screen: SMT codes, averaged grades, and corrections."}</p></div>
+      <button class="mode-switch ${r ? "on" : ""}" role="switch" aria-checked="${r}" data-act="toggle-research"><span class="sw" aria-hidden="true"><span></span></span><span>${esc(LABELS.layer)}</span></button>
+      <p class="tiny muted">${r ? `On: SMT codes under current levels (Score, Students), an “Averaged” column in the Scoresheet, every correction in histories, extra data columns. ${a.n - a.bad.length} of ${a.n} codes valid · ${state.exportLog.length} export${state.exportLog.length === 1 ? "" : "s"} logged · policy v${policyVersionNow()}.` : "Turn on to see technical details on every screen: SMT codes, averaged grades, and corrections."}</p></div>
     <p>${esc(g.purpose)}</p>
     <h4>On this screen (${onScreen.length})</h4>
     <p class="tiny muted">Hover or open an explanation to outline that part of the page.</p>
@@ -4683,7 +4885,7 @@ function guideMenuItems(phone) {
     <button role="menuitem" data-act="context-toggle">Context: explain this screen</button>
     <div class="menu-group" role="group" aria-label="Sample teacher"><span class="tiny muted">Sample teacher</span>
       <div class="seg">${Object.entries(PROFILE_CACHE_LABELS).map(([k, v]) => `<button data-act="profile" data-v="${k}" aria-pressed="${PROFILE_ID === k}">${v}</button>`).join("")}</div></div>
-    <button role="menuitemcheckbox" aria-checked="${isResearch()}" data-act="toggle-research">Research layer: ${isResearch() ? "on" : "off"}</button>
+    <button role="menuitemcheckbox" aria-checked="${isResearch()}" data-act="toggle-research">${esc(LABELS.layer)}: ${isResearch() ? "on" : "off"}</button>
     <hr>
     <button role="menuitem" class="danger" data-act="banner-reset">Reset demo…</button>`;
 }
@@ -4756,7 +4958,7 @@ function aboutHtml() {
     <details class="disclose"><summary>Explanations from other screens (${elsewhere.length})</summary><div class="stack" style="gap:6px;margin-top:8px">${acc(elsewhere)}</div></details>
     <h4>Where the workload drops</h4>
     <div class="stack" style="gap:8px">${WORKLOAD.map(([x, y]) => `<div class="wl"><div class="tiny" style="color:var(--ink-2);text-decoration:line-through">${esc(x)}</div><p class="small">${esc(y)}</p></div>`).join("")}</div>
-    <p class="tiny muted" style="margin-top:12px">Study integrity: ${a.n - a.bad.length} of ${a.n} SMT codes valid · ${state.exportLog.length} export${state.exportLog.length === 1 ? "" : "s"} logged · grading policy v${policyVersionNow()}. Details in Settings › Study data.</p>`;
+    <p class="tiny muted" style="margin-top:12px">${esc(LABELS.checksCard)}: ${a.n - a.bad.length} of ${a.n} SMT codes valid · ${state.exportLog.length} export${state.exportLog.length === 1 ? "" : "s"} logged · grading policy v${policyVersionNow()}. Details in Settings › ${esc(LABELS.checksPane)}.</p>`;
 }
 
 /* ---------------------------------------------------------------- Guide dock */
@@ -4986,7 +5188,7 @@ const TIPS = {
   /* header */
   "tab": (t) => ({ title: `${TABS.find((x) => x.id === t).label} view`, body: P(VIEW_GUIDE[t].purpose) }),
   "semester": () => ({ title: "Semester", body: P("Courses last one semester. Semester 1 (Aug 24–Jan 22) and Semester 2 (Jan 25–Jun 15) have different classes and students. Every view follows the semester chosen here or in any class picker, where the other semester's classes are listed too.") }),
-  "mode": () => ({ title: "Research details", body: P("Changes only what the screens show: the averaging comparison everywhere, every correction in a student's history, pseudonyms (if turned on), hidden support details, and research columns. The dashboard stays fully usable.") }),
+  "mode": () => ({ title: LABELS.layer, body: P("Changes only what the screens show: SMT codes, the averaging comparison everywhere, every correction in a student's history, pseudonyms (if turned on), hidden support details, and extra data columns. The dashboard stays fully usable.") }),
   "legend": () => ({ title: "Mastery levels", body: P("1 Not yet · 2 Approaching · 3 Meets the standard (proficient) · 4 Exceeds. Gray means no evidence yet. Levels always show their number, so color is never the only cue.") }),
   /* today */
   "page-today": () => ({ title: "Today overview", body: P("Every class in the selected semester, with the standards taught so far. Missing evidence is reported as “not yet assessed,” never as low mastery.") }),
@@ -5094,7 +5296,7 @@ const TIPS = {
   "averaging": () => ({ title: "Averaging check", body: P("Compares each student's grade under the current rule with the selected comparison baseline (same conversion table or raw-points average). With the same table, the difference reflects the rule and the table; with raw points it models a plain points gradebook. Changes are reported in both directions.") }),
   "histogram": () => ({ title: "Distribution of differences", body: P("How many students' grades differ, and by how much, between the current rule and averaging. Green: averaging would have lowered the grade. Red: recent evidence was weaker than earlier evidence.") }),
   "audit-row": (sid) => { const m = metrics(studentById(sid)); return { title: nameOf(studentById(sid)), body: P(`Averaged: ${m.legacyLetter} ${m.legacyPct}% · Current rule: ${m.policyLetter} ${m.policyPct}% · Difference ${m.delta > 0 ? "+" : ""}${m.delta} points.`) }; },
-  "research-export": () => ({ title: "Research export", body: P("One row per attempt with pseudonyms instead of names and student numbers. Pseudonyms are salted SHA-256 hashes; the salt stays in this browser.") }),
+  "research-export": () => ({ title: LABELS.researchExport, body: P("One row per attempt with pseudonyms instead of names and student numbers. Pseudonyms are salted SHA-256 hashes; the salt stays in this browser.") }),
   "export-log": () => ({ title: "Export log and reproduction", body: P("Every download is logged with the app version, grading policy version, settings, and a SHA-256 fingerprint. “Check” rebuilds a logged file from the evidence recorded by then and confirms it matches exactly, so any reported grade can be reproduced.") }),
   "smt-check": () => ({ title: "SMT code check", body: P("Every current level is encoded as a 33-character SMT code and checked: length 33, hyphen at position 15, a real date, and method P, A, or E. Codes that fail are left out of exports. The codebook download documents every code in use.") }),
   "retry-summary": () => ({ title: "Retries to handle first", body: P("The five most urgent retry flags: students still at Level 1 first, then the flags that have waited longest. Open the full queue to search, filter, and sort every retry.") }),
@@ -5164,7 +5366,7 @@ function addFeedback(text) {
   if (transient.fbTarget && transient.fbTarget.view !== ui.tab) transient.fbTarget = null;
   const t = transient.fbTarget || fbTargetFrom(null);
   state.feedback.push({ id: "f" + Date.now().toString(36), t: new Date().toISOString(), view: t.view, key: t.key, label: t.label, context: t.context,
-    type: transient.fbType || "comment", text, reviewer: state.reviewer || "", appVersion: APP_VERSION });
+    type: transient.fbType || "comment", text, appVersion: APP_VERSION });
   save();
 }
 function feedbackCard() {
@@ -5174,7 +5376,7 @@ function feedbackCard() {
   return `<section class="note-card fb-card" aria-label="Reviewer feedback">
     <div class="spread"><div class="eyebrow">Reviewer feedback</div><span class="pill note">${n} note${n === 1 ? "" : "s"}</span></div>
     <p class="tiny" style="font-family:var(--font-body);color:var(--ink-2);margin-top:4px">Hover anything for context. Click any part of the page to choose it, then type. Flip the Reviewer view switch off (or press T) to use the dashboard.</p>
-    <label class="field" for="fb-name" style="margin-top:8px">Your name (optional)<input id="fb-name" type="text" value="${esc(state.reviewer || "")}" placeholder="Reviewer"></label>
+    <p class="tiny muted" style="margin-top:8px">Comments are anonymous. Please don't include names or school details.</p>
     <div class="fb-target" id="fb-target">${fbTargetHtml()}</div>
     <div class="row tight" style="margin-top:6px"><button class="btn sm ghost" data-act="fb-general">Comment on the whole view</button></div>
     <div class="seg fb-types" role="group" aria-label="Note type" style="margin-top:8px">${FB_TYPES.map(([k, l]) => `<button data-act="fb-type" data-v="${k}" aria-pressed="${type === k}">${l}</button>`).join("")}</div>
@@ -5191,36 +5393,8 @@ function feedbackCard() {
   </section>`;
 }
 function feedbackMarkdown() {
-  const fb = state.feedback;
-  const count = (t) => fb.filter((f) => f.type === t).length;
-  const when = new Date().toLocaleString([], { dateStyle: "long", timeStyle: "short" });
-  const lines = [`# SMT Mastery Dashboard: reviewer feedback`, "",
-    `- **Reviewer:** ${state.reviewer || "(not given)"}`, `- **Exported:** ${when}`, `- **Dashboard version:** v${APP_VERSION}${PREVIEW ? " (preview, fictional students)" : ""}`,
-    `- **Screen when copied:** ${screenLabel()}`,
-    `- **Notes:** ${fb.length} (${FB_TYPES.map(([k, l]) => `${count(k)} ${l.toLowerCase()}${count(k) === 1 ? "" : "s"}`).join(", ")})`, ""];
-  const issues = fb.filter((f) => f.type === "issue");
-  if (issues.length) { lines.push("## Issues at a glance", ""); issues.forEach((f) => lines.push(`- **${VIEW_NAMES[f.view]} › ${f.label}:** ${f.text.replace(/\n/g, " ")}`)); lines.push(""); }
-  for (const v of Object.keys(VIEW_NAMES)) {
-    const items = fb.filter((f) => f.view === v);
-    if (!items.length) continue;
-    lines.push(`## ${VIEW_NAMES[v]} view`, "");
-    const targets = [...new Set(items.map((f) => f.label))];
-    for (const t of targets) {
-      const its = items.filter((f) => f.label === t);
-      lines.push(`### ${t}`, `_${its[0].context}_`, "");
-      its.forEach((f) => lines.push(`- **${FB_TYPES.find((x) => x[0] === f.type)[1]}** (${new Date(f.t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}, v${f.appVersion || APP_VERSION}): ${f.text.replace(/\n/g, "\n  ")}`));
-      lines.push("");
-    }
-  }
-  const answered = CHOICES.filter((c) => state.choices && state.choices[c.id]?.pick);
-  if (answered.length) {
-    lines.push("## Which fits your school?", "");
-    answered.forEach((c) => { const a = state.choices[c.id]; lines.push(`- **${c.q}** ${choiceLabel(c, a.pick)}${a.why ? `. Why: ${a.why}` : ""}`); });
-    lines.push("");
-  }
-  const opens = OPEN_QUESTIONS.filter((o) => state.choices && state.choices[o.id]?.text);
-  if (opens.length) { lines.push("## Open questions", ""); opens.forEach((o) => lines.push(`- **${o.q}** ${state.choices[o.id].text}`)); lines.push(""); }
-  lines.push("## Try this checklist", "", ...TRY_TASKS.map((x) => `- [${state.tryThis && state.tryThis[x.id] ? "x" : " "}] ${x.title}`), "");
+  /* Same content as the copy block (anonymous; no usage log, fingerprints or salts), plus the display settings. */
+  const lines = ["# SMT Mastery Dashboard: design feedback", "", "```", ...feedbackFormText().split("\n"), "```", ""];
   const p = state.settings.policy;
   lines.push("## Dashboard settings during the review", "",
     `- Sample teacher: ${PROFILE.name}`,
@@ -5357,7 +5531,7 @@ const EXPORTS = {
     return { filename: `${folder}.zip`, data: makeZip(files), digest: files.map((f) => `${f.name}\n${f.text}`).join("\n--\n"), count: items.length };
   } },
   summary: { label: "Summary", make: ({ sectionId, format }) => ({ filename: `SMT_${sectionId}_${format === "course" ? "course" : "standards"}_summary_${VIEW_DATE}_${tagNow()}_pv${policyVersionNow()}.csv`, data: crlf(sisCsv(sectionId, format)) }) },
-  research: { label: "Research file", make: ({ semester }) => ({ filename: `SMT_research_${semester}_${VIEW_DATE}_${tagNow()}_pv${policyVersionNow()}.csv`, data: crlf(researchCsv(`all-${semester}`)) }) },
+  research: { label: PHASE === "design-preview" ? "Sample research file" : "Research file", make: ({ semester }) => ({ filename: `SMT_research_${semester}_${VIEW_DATE}_${tagNow()}_pv${policyVersionNow()}.csv`, data: crlf(researchCsv(`all-${semester}`)) }) },
   clr: { label: "Credential", make: ({ sid }) => { const st = studentById(sid); return st ? { filename: `CLR_${slugify(nameOf(st))}_${VIEW_DATE}_${tagNow()}.json`, data: JSON.stringify(buildClr(st), null, 2) } : null; } },
   brief: { label: "Intervention plan", make: ({ sectionId, cid }) => ({ filename: `Intervention_plan_${sectionId}_${slugify(COMP[cid].standard)}_${VIEW_DATE}.md`, data: lessonBrief(sectionId, cid) }) },
   codebookMd: { label: "SMT codebook", make: () => ({ filename: `SMT_codebook_${VIEW_DATE}_${tagNow()}.md`, data: codebookMd() }) },
@@ -5373,7 +5547,7 @@ async function runExport(kind, args = {}, emptyMsg = "There's nothing to export 
   if (!out) { toast(emptyMsg); return false; }
   const ok = await saveFile(out.filename, out.data, out.count ? `${out.count} ${EXPORTS[kind].label.toLowerCase()}` : EXPORTS[kind].label);
   if (ok) {
-    state.exportLog.push({ id: newId(), kind, args, file: out.filename, ts, date: VIEW_DATE, policyVersion: policyVersionNow(), appVersion: APP_VERSION,
+    state.exportLog.push({ id: newId(), kind, args, file: out.filename, ts, date: VIEW_DATE, policyVersion: policyVersionNow(), appVersion: APP_VERSION, ruleIds: ruleIdsFor(currentPolicy()),
       settings: settingsSnap(), digest: EXPORTS[kind].reproducible === false ? null : sha256Hex(out.digest ?? out.data) });
     if (state.exportLog.length > 300) state.exportLog.splice(0, state.exportLog.length - 300);
     if (kind !== "backup") tryMark("export");
@@ -5387,11 +5561,12 @@ function reproduceExport(entry) {
   if (entry.settings) { state.settings.district = structuredClone(entry.settings.district); state.settings.research = structuredClone(entry.settings.research); }
   try {
     GEN_VERSION = entry.appVersion || null;
+    REPRO_LEGACY = !entry.ruleIds;
     return withSnapshot({ ts: entry.ts, policyVersion: entry.policyVersion, date: entry.date, export: entry.settings && entry.settings.export }, () => {
       const out = EXPORTS[entry.kind].make(entry.args);
       return out ? { ...out, digestNow: sha256Hex(out.digest ?? out.data) } : null;
     });
-  } finally { GEN_VERSION = null; state.settings.district = saved.district; state.settings.research = saved.research; invalidate(); }
+  } finally { GEN_VERSION = null; REPRO_LEGACY = false; state.settings.district = saved.district; state.settings.research = saved.research; invalidate(); }
 }
 function exportPtpCurrent(cid) { const a = assessmentById(ui.ptpAssessment); runExport("ptp", { sectionId: ui.sectionId, aid: ui.ptpAssessment, cid: cid || (a && a.comps[0]) }, "There are no scores to export for this standard."); }
 function exportPtpBundle() { const term = ui.ptpBundleTerm || termFor(TODAY); runExport("bundle", { sectionId: ui.sectionId, term, split: true }, `No scored assessments in ${term} for this class.`); }
@@ -5682,7 +5857,7 @@ function onClick(e) {
     case "fb-general": selectFeedbackTarget(null); break;
     case "fb-type": transient.fbType = d.v; document.querySelectorAll('[data-act="fb-type"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === d.v))); $("#fb-text")?.focus(); break;
     case "fb-add": submitFeedback(); break;
-    case "fb-export": saveFile(`SMT_dashboard_feedback_${slugify(state.reviewer || "reviewer")}_${TODAY}.md`, feedbackMarkdown(), "Feedback"); break;
+    case "fb-export": saveFile(`SMT_dashboard_feedback_v${APP_VERSION.replace(/\./g, "")}_${TODAY}.md`, feedbackMarkdown(), "Feedback"); break;
     case "fb-copy": copyText(feedbackMarkdown(), "Feedback"); break;
     case "fb-del": state.feedback = state.feedback.filter((f) => f.id !== d.v); save(); renderMargin(); break;
     case "fb-edit": {
@@ -5766,6 +5941,7 @@ function onClick(e) {
     case "dl-summary": exportSummary(d.v); t.closest("details")?.removeAttribute("open"); break;
     case "preview-summary": ui.gbFormat = d.v; t.closest("details")?.removeAttribute("open"); openDialog("summary-preview"); break;
     case "dl-research": exportResearch(); break;
+    case "dl-designlog": saveFile(`SMT_design_log_v${APP_VERSION.replace(/\./g, "")}_${TODAY}.${d.v === "csv" ? "csv" : "md"}`, d.v === "csv" ? crlf(designLogCsv()) : designLogMd(), "Design log"); break;
     case "dl-backup": exportBackup(); break;
     case "ptp-type": ui.ptpScoreType = d.v; render(); break;
     case "copy-brief": copyText(lessonBrief(ui.sectionId, d.cid), "Lesson plan"); break;
@@ -6021,7 +6197,6 @@ function switchProfile(id) {
   toast(`Showing the ${PROFILE.teacher.toLowerCase()} sample`);
 }
 function onInput(e) {
-  if (e.target.id === "fb-name") { state.reviewer = e.target.value; save(); return; }
   if (v47Input(e.target)) return;
   if (e.target.id === "fb-text") { transient.fbDraft = e.target.value; return; }
   if (e.target.id === "al-search") { ui.alQuery = e.target.value; const pos = e.target.selectionStart; render(); const el = $("#al-search"); if (el) { el.focus(); el.setSelectionRange(pos, pos); } return; }
